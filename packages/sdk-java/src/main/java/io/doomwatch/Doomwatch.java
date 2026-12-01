@@ -2,12 +2,18 @@ package io.doomwatch;
 
 import io.doomwatch.context.DoomwatchContext;
 import io.doomwatch.context.TraceScope;
+import io.doomwatch.db.DatabaseInstrumentationConfig;
+import io.doomwatch.db.DoomwatchDataSource;
+import io.doomwatch.db.DoomwatchMongoCommandListener;
+import io.doomwatch.db.DoomwatchRedisHelper;
 import io.doomwatch.exporter.DoomwatchExporter;
 import io.doomwatch.model.Span;
 import io.doomwatch.model.SpanKind;
 import io.doomwatch.model.TraceContext;
 import io.doomwatch.w3c.W3CTraceContext;
 
+import javax.sql.DataSource;
+import java.util.List;
 import java.util.Map;
 import java.util.logging.Logger;
 
@@ -132,6 +138,79 @@ public class Doomwatch {
 
     public static TraceScope startSpan(String name) {
         return startSpan(name, SpanKind.INTERNAL, null);
+    }
+
+    /**
+     * Wraps a JDBC DataSource with automatic SQL query tracing.
+     * Returns the raw DataSource unchanged when database instrumentation is disabled.
+     */
+    public static DataSource wrapDataSource(DataSource dataSource) {
+        Doomwatch current = getInstance();
+        if (current == null) return dataSource;
+        DatabaseInstrumentationConfig dbCfg = current.config.getDatabaseConfig();
+        if (!dbCfg.isEnabled() || (!dbCfg.isPostgres() && !dbCfg.isMysql())) {
+            return dataSource;
+        }
+        return DoomwatchDataSource.wrap(
+                dataSource,
+                current.config.getServiceName(),
+                current.exporter,
+                dbCfg
+        );
+    }
+
+    /**
+     * Creates a MongoDB CommandListener wired to this Doomwatch instance.
+     */
+    public static DoomwatchMongoCommandListener mongoCommandListener() {
+        Doomwatch current = getInstance();
+        if (current == null) {
+            return new DoomwatchMongoCommandListener("java-service", null, 2048, false);
+        }
+        DatabaseInstrumentationConfig dbCfg = current.config.getDatabaseConfig();
+        return new DoomwatchMongoCommandListener(
+                current.config.getServiceName(),
+                current.exporter,
+                dbCfg.getMaxStatementBytes(),
+                dbCfg.isMongodb()
+        );
+    }
+
+    /**
+     * Wraps a Redis client interface (e.g. Jedis / Lettuce command interface) for automatic span tracing.
+     */
+    public static <I, T extends I> I wrapRedisClient(Class<I> iface, T target) {
+        Doomwatch current = getInstance();
+        if (current == null) return target;
+        return DoomwatchRedisHelper.wrapClient(
+                iface,
+                target,
+                current.config.getServiceName(),
+                current.exporter,
+                current.config.getDatabaseConfig()
+        );
+    }
+
+    /**
+     * Executes and traces a single Redis command block.
+     */
+    public static <T> T traceRedisCommand(
+            String command,
+            List<String> args,
+            DoomwatchRedisHelper.CheckedSupplier<T> execution
+    ) throws Exception {
+        Doomwatch current = getInstance();
+        if (current == null) return execution.get();
+        DatabaseInstrumentationConfig dbCfg = current.config.getDatabaseConfig();
+        return DoomwatchRedisHelper.traceCommand(
+                command,
+                args,
+                current.config.getServiceName(),
+                current.exporter,
+                dbCfg.getMaxStatementBytes(),
+                dbCfg.isRedis(),
+                execution
+        );
     }
 
     public static void flush() {

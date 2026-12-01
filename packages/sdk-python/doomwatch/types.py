@@ -140,6 +140,16 @@ class TraceContext:
 
 
 @dataclass
+class DatabaseInstrumentationConfig:
+    enabled: bool = True
+    mongodb: bool = True
+    postgres: bool = True
+    mysql: bool = True
+    redis: bool = True
+    max_statement_bytes: int = 2048
+
+
+@dataclass
 class DoomwatchConfig:
     service_name: str
     collector_url: str = "http://localhost:4000"
@@ -149,5 +159,5 @@ class DoomwatchConfig:
     batch_size: int = 50
     redacted_keys: List[str] = field(default_factory=list)
     auto_patch_http: bool = True
-    instrument_database: bool = True
+    instrument_database: Union[bool, DatabaseInstrumentationConfig] = True
     debug: bool = False

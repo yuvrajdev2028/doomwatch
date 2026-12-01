@@ -127,13 +127,6 @@ export class MongoStorageEngine implements StorageEngine {
         (matchStage.start_time_unix_ms as Record<string, number>).$lte = filter.to_time_ms;
       }
     }
-    if (filter.db_system) {
-      matchStage['db.system'] = filter.db_system;
-    }
-    if (filter.min_db_duration_ms !== undefined) {
-      matchStage['db'] = { $exists: true, $ne: null };
-      matchStage['duration_ms'] = { $gte: filter.min_db_duration_ms };
-    }
 
     // Aggregation pipeline to group spans into traces
     const pipeline: Document[] = [
@@ -145,6 +138,21 @@ export class MongoStorageEngine implements StorageEngine {
           end_time_unix_ms: { $max: '$end_time_unix_ms' },
           span_count: { $sum: 1 },
           service_names: { $addToSet: '$service_name' },
+          db_systems: { $addToSet: '$db.system' },
+          max_db_duration_ms: {
+            $max: {
+              $cond: [
+                {
+                  $and: [
+                    { $ne: [{ $type: '$db' }, 'missing'] },
+                    { $ne: ['$db', null] }
+                  ]
+                },
+                '$duration_ms',
+                -1
+              ]
+            }
+          },
           errors: {
             $addToSet: {
               $cond: [
@@ -180,6 +188,8 @@ export class MongoStorageEngine implements StorageEngine {
           total_duration_ms: { $subtract: ['$end_time_unix_ms', '$start_time_unix_ms'] },
           span_count: 1,
           service_names: 1,
+          db_systems: 1,
+          max_db_duration_ms: 1,
           has_error: { $in: [true, '$errors'] },
           // Pick the root span or the earliest span
           root_span: {
@@ -204,6 +214,12 @@ export class MongoStorageEngine implements StorageEngine {
     }
     if (filter.max_duration_ms !== undefined) {
       pipeline.push({ $match: { total_duration_ms: { $lte: filter.max_duration_ms } } });
+    }
+    if (filter.db_system) {
+      pipeline.push({ $match: { db_systems: filter.db_system } });
+    }
+    if (filter.min_db_duration_ms !== undefined) {
+      pipeline.push({ $match: { max_db_duration_ms: { $gte: filter.min_db_duration_ms } } });
     }
 
     pipeline.push({ $sort: { start_time_unix_ms: -1 } });

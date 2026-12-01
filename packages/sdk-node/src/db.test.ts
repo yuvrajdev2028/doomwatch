@@ -14,10 +14,12 @@ import {
 import { DoomwatchExporter } from './exporter.js';
 import {
   instrumentPgTarget,
+  instrumentMysqlTarget,
   instrumentRedisTarget,
   instrumentMongoClient,
   patchDatabaseDrivers
 } from './db/index.js';
+import { Doomwatch } from './sdk.js';
 
 class MockExporter extends DoomwatchExporter {
   public recordedSpans: Span[] = [];
@@ -261,6 +263,103 @@ describe('Database & Cache Auto-Instrumentation (Config-Driven)', () => {
       assert.ok(!span.db?.statement?.includes('500'));
       assert.ok(span.db?.statement?.includes('"category":"?"'));
       assert.ok(span.db?.statement?.includes('"$lt":"?"'));
+    });
+  });
+
+  describe('MySQL Auto-Instrumentation', () => {
+    it('should intercept mysql2 query & execute, sanitize SQL, and record rows_affected', async () => {
+      initGlobalContextManager();
+      const exporter = new MockExporter();
+
+      const mockMysqlConn = {
+        execute: async (_sql: string, _params?: any[]) => {
+          return [{ affectedRows: 2 }, []];
+        },
+        query: async (_sql: string) => {
+          return [[{ id: 1 }, { id: 2 }], []];
+        }
+      };
+
+      instrumentMysqlTarget(mockMysqlConn, {
+        serviceName: 'billing-service',
+        exporter
+      });
+
+      const traceCtx: TraceContext = {
+        trace_id: generateTraceId(),
+        span_id: generateSpanId(),
+        parent_span_id: null
+      };
+
+      const rootSpan: Span = {
+        trace_id: traceCtx.trace_id,
+        span_id: traceCtx.span_id,
+        service_name: 'billing-service',
+        runtime: 'node-test',
+        span_kind: 'SERVER',
+        name: 'POST /invoices',
+        start_time_unix_ms: Date.now(),
+        end_time_unix_ms: 0,
+        duration_ms: 0
+      };
+
+      await runInTraceContext(traceCtx, rootSpan, async () => {
+        await mockMysqlConn.execute("UPDATE invoices SET status = 'paid' WHERE id = 99");
+        await mockMysqlConn.query("SELECT * FROM invoices WHERE customer_id = 'cust-7'");
+      });
+
+      assert.strictEqual(exporter.recordedSpans.length, 2);
+      const updateSpan = exporter.recordedSpans[0];
+      assert.strictEqual(updateSpan.trace_id, traceCtx.trace_id);
+      assert.strictEqual(updateSpan.parent_span_id, rootSpan.span_id);
+      assert.strictEqual(updateSpan.db?.system, 'mysql');
+      assert.strictEqual(updateSpan.db?.operation, 'UPDATE');
+      assert.strictEqual(updateSpan.db?.collection_or_table, 'invoices');
+      assert.strictEqual(updateSpan.db?.rows_affected, 2);
+      assert.ok(!updateSpan.db?.statement?.includes('paid'));
+      assert.ok(!updateSpan.db?.statement?.includes('99'));
+
+      const selectSpan = exporter.recordedSpans[1];
+      assert.strictEqual(selectSpan.db?.system, 'mysql');
+      assert.strictEqual(selectSpan.db?.operation, 'SELECT');
+      assert.strictEqual(selectSpan.db?.rows_affected, 2);
+      assert.ok(!selectSpan.db?.statement?.includes('cust-7'));
+    });
+  });
+
+  describe('Environment Variable Override & Granular Driver Toggle', () => {
+    it('should respect DOOMWATCH_INSTRUMENT_DATABASE=false and granular options', () => {
+      const prevEnv = process.env.DOOMWATCH_INSTRUMENT_DATABASE;
+      try {
+        process.env.DOOMWATCH_INSTRUMENT_DATABASE = 'false';
+        Doomwatch.resetInstance();
+        Doomwatch.init({ serviceName: 'env-test', autoPatchHttp: false });
+
+        const mockPg = { query: async () => ({ rows: [], rowCount: 0 }) };
+        Doomwatch.instrumentPg(mockPg);
+        assert.strictEqual((mockPg as any)[Symbol.for('doomwatch_pg_patched')], undefined);
+
+        Doomwatch.resetInstance();
+        delete process.env.DOOMWATCH_INSTRUMENT_DATABASE;
+
+        Doomwatch.init({
+          serviceName: 'granular-test',
+          autoPatchHttp: false,
+          instrumentDatabase: { postgres: false, mysql: true }
+        });
+
+        const mockPg2 = { query: async () => ({ rows: [], rowCount: 0 }) };
+        const mockMysql = { query: async () => [[], []] };
+        Doomwatch.instrumentPg(mockPg2);
+        Doomwatch.instrumentMysql(mockMysql);
+
+        assert.strictEqual((mockPg2 as any)[Symbol.for('doomwatch_pg_patched')], undefined);
+        assert.strictEqual((mockMysql as any)[Symbol.for('doomwatch_mysql_patched')], true);
+      } finally {
+        Doomwatch.resetInstance();
+        if (prevEnv !== undefined) process.env.DOOMWATCH_INSTRUMENT_DATABASE = prevEnv;
+        else delete process.env.DOOMWATCH_INSTRUMENT_DATABASE;
+      }
     });
   });
 });

@@ -5,6 +5,7 @@ import { patchHttpClients } from './patch-http.js';
 import {
   patchDatabaseDrivers,
   instrumentPgTarget,
+  instrumentMysqlTarget,
   instrumentRedisTarget,
   instrumentMongoClient,
   DatabaseInstrumentationOptions
@@ -39,6 +40,14 @@ export class DoomwatchNodeSdk {
   };
 
   private constructor(config: DoomwatchNodeConfig) {
+    const envDbOverride = process.env.DOOMWATCH_INSTRUMENT_DATABASE;
+    const resolvedInstrumentDb: boolean | DatabaseInstrumentationOptions =
+      envDbOverride === 'false' || envDbOverride === '0'
+        ? false
+        : config.instrumentDatabase !== undefined
+          ? config.instrumentDatabase
+          : true;
+
     this.config = {
       serviceName: config.serviceName,
       collectorUrl:
@@ -50,7 +59,7 @@ export class DoomwatchNodeSdk {
       redactedKeys: config.redactedKeys || [],
       autoPatchHttp: config.autoPatchHttp !== false,
       debug: Boolean(config.debug),
-      instrumentDatabase: config.instrumentDatabase !== undefined ? config.instrumentDatabase : true
+      instrumentDatabase: resolvedInstrumentDb
     };
 
     // 1. Initialize OpenTelemetry ambient context manager
@@ -164,27 +173,54 @@ export class DoomwatchNodeSdk {
     return this.exporter;
   }
 
+  private isDatabaseDriverEnabled(driver: 'postgres' | 'mysql' | 'redis' | 'mongodb'): boolean {
+    const cfg = this.config.instrumentDatabase;
+    if (cfg === false) return false;
+    if (typeof cfg === 'object') {
+      if (cfg.enabled === false) return false;
+      if (cfg[driver] === false) return false;
+    }
+    return true;
+  }
+
+  private getMaxStatementBytes(): number {
+    const cfg = this.config.instrumentDatabase;
+    return typeof cfg === 'object' && cfg.maxStatementBytes ? cfg.maxStatementBytes : 2048;
+  }
+
   public instrumentPg(pg: any, serviceNameOverride?: string): void {
-    if (this.config.instrumentDatabase === false) return;
+    if (!this.isDatabaseDriverEnabled('postgres')) return;
     instrumentPgTarget(pg, {
       serviceName: serviceNameOverride || this.config.serviceName,
-      exporter: this.exporter
+      exporter: this.exporter,
+      maxStatementBytes: this.getMaxStatementBytes()
+    });
+  }
+
+  public instrumentMysql(mysqlTarget: any, serviceNameOverride?: string): void {
+    if (!this.isDatabaseDriverEnabled('mysql')) return;
+    instrumentMysqlTarget(mysqlTarget, {
+      serviceName: serviceNameOverride || this.config.serviceName,
+      exporter: this.exporter,
+      maxStatementBytes: this.getMaxStatementBytes()
     });
   }
 
   public instrumentRedis(redis: any, serviceNameOverride?: string): void {
-    if (this.config.instrumentDatabase === false) return;
+    if (!this.isDatabaseDriverEnabled('redis')) return;
     instrumentRedisTarget(redis, {
       serviceName: serviceNameOverride || this.config.serviceName,
-      exporter: this.exporter
+      exporter: this.exporter,
+      maxStatementBytes: this.getMaxStatementBytes()
     });
   }
 
   public instrumentMongoClient(client: any, serviceNameOverride?: string): void {
-    if (this.config.instrumentDatabase === false) return;
+    if (!this.isDatabaseDriverEnabled('mongodb')) return;
     instrumentMongoClient(client, {
       serviceName: serviceNameOverride || this.config.serviceName,
-      exporter: this.exporter
+      exporter: this.exporter,
+      maxStatementBytes: this.getMaxStatementBytes()
     });
   }
 }
@@ -202,6 +238,7 @@ export const Doomwatch = {
   flush: () => DoomwatchNodeSdk.getInstance().flush(),
   shutdown: () => DoomwatchNodeSdk.getInstance().shutdown(),
   instrumentPg: (pg: any, serviceNameOverride?: string) => DoomwatchNodeSdk.getInstance().instrumentPg(pg, serviceNameOverride),
+  instrumentMysql: (mysqlTarget: any, serviceNameOverride?: string) => DoomwatchNodeSdk.getInstance().instrumentMysql(mysqlTarget, serviceNameOverride),
   instrumentRedis: (redis: any, serviceNameOverride?: string) => DoomwatchNodeSdk.getInstance().instrumentRedis(redis, serviceNameOverride),
   instrumentMongoClient: (client: any, serviceNameOverride?: string) => DoomwatchNodeSdk.getInstance().instrumentMongoClient(client, serviceNameOverride)
 };

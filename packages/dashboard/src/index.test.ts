@@ -26,6 +26,9 @@ describe('Doomwatch Web Dashboard', () => {
     assert.ok(res.contentType?.includes('text/html'));
     assert.ok(res.body.includes('DOOMWATCH'));
     assert.ok(res.body.includes('waterfall-container'));
+    assert.ok(res.body.includes('db-select'));
+    assert.ok(res.body.includes('min-db-duration-select'));
+    assert.ok(res.body.includes('Slow DB'));
 
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });

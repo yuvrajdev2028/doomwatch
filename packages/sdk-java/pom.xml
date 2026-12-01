@@ -44,6 +44,14 @@
             <scope>provided</scope>
         </dependency>
 
+        <!-- MongoDB Driver Core (Optional / Provided for CommandListener) -->
+        <dependency>
+            <groupId>org.mongodb</groupId>
+            <artifactId>mongodb-driver-core</artifactId>
+            <version>5.5.2</version>
+            <scope>provided</scope>
+        </dependency>
+
         <!-- Testing Dependencies -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>

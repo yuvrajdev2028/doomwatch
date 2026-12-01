@@ -6,6 +6,8 @@ from .types import (
     Span,
     SpanKind,
     HttpData,
+    DatabaseData,
+    DatabaseInstrumentationConfig,
     SpanError,
     TraceContext,
     DoomwatchConfig
@@ -30,6 +32,22 @@ from .redact import (
     redact_headers,
     sanitize_payload
 )
+from .db_sanitizer import (
+    SqlSanitizeResult,
+    RedisSanitizeResult,
+    sanitize_sql_query,
+    sanitize_mongo_filter,
+    sanitize_redis_command,
+)
+from .db import (
+    DoomwatchPyMongoListener,
+    patch_database_drivers,
+    unpatch_database_drivers,
+    instrument_sqlalchemy_engine,
+    instrument_sql_connection,
+    instrument_sql_cursor,
+    instrument_redis_client,
+)
 from .exporter import DoomwatchExporter
 from .middleware import (
     DoomwatchASGIMiddleware,
@@ -44,6 +62,8 @@ __all__ = [
     "Span",
     "SpanKind",
     "HttpData",
+    "DatabaseData",
+    "DatabaseInstrumentationConfig",
     "SpanError",
     "TraceContext",
     "DoomwatchConfig",
@@ -51,6 +71,18 @@ __all__ = [
     "DoomwatchASGIMiddleware",
     "DoomwatchWSGIMiddleware",
     "DoomwatchFlask",
+    "DoomwatchPyMongoListener",
+    "SqlSanitizeResult",
+    "RedisSanitizeResult",
+    "sanitize_sql_query",
+    "sanitize_mongo_filter",
+    "sanitize_redis_command",
+    "patch_database_drivers",
+    "unpatch_database_drivers",
+    "instrument_sqlalchemy_engine",
+    "instrument_sql_connection",
+    "instrument_sql_cursor",
+    "instrument_redis_client",
     "generate_trace_id",
     "generate_span_id",
     "format_traceparent",

@@ -1,5 +1,7 @@
 package io.doomwatch;
 
+import io.doomwatch.db.DatabaseInstrumentationConfig;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -15,6 +17,7 @@ public class DoomwatchConfig {
     private final int maxQueueCapacity;
     private final List<String> redactedKeys;
     private final boolean instrumentDatabase;
+    private final DatabaseInstrumentationConfig databaseConfig;
     private final boolean debug;
 
     private DoomwatchConfig(Builder builder) {
@@ -26,7 +29,8 @@ public class DoomwatchConfig {
         this.batchSize = builder.batchSize;
         this.maxQueueCapacity = builder.maxQueueCapacity;
         this.redactedKeys = Collections.unmodifiableList(builder.redactedKeys);
-        this.instrumentDatabase = builder.instrumentDatabase;
+        this.databaseConfig = builder.resolvedDatabaseConfig();
+        this.instrumentDatabase = this.databaseConfig.isEnabled();
         this.debug = builder.debug;
     }
 
@@ -43,6 +47,7 @@ public class DoomwatchConfig {
     public int getMaxQueueCapacity() { return maxQueueCapacity; }
     public List<String> getRedactedKeys() { return redactedKeys; }
     public boolean isInstrumentDatabase() { return instrumentDatabase; }
+    public DatabaseInstrumentationConfig getDatabaseConfig() { return databaseConfig; }
     public boolean isDebug() { return debug; }
 
     public static class Builder {
@@ -56,10 +61,26 @@ public class DoomwatchConfig {
         private int batchSize = 50;
         private int maxQueueCapacity = 5000;
         private List<String> redactedKeys = new ArrayList<>();
-        private boolean instrumentDatabase = System.getenv("DOOMWATCH_INSTRUMENT_DATABASE") != null
-                ? !"false".equalsIgnoreCase(System.getenv("DOOMWATCH_INSTRUMENT_DATABASE")) && !"0".equals(System.getenv("DOOMWATCH_INSTRUMENT_DATABASE"))
-                : true;
+        private boolean instrumentDatabase = resolveEnvDbToggle();
+        private DatabaseInstrumentationConfig databaseConfig;
         private boolean debug = false;
+
+        private static boolean resolveEnvDbToggle() {
+            String env = System.getenv("DOOMWATCH_INSTRUMENT_DATABASE");
+            return env == null || (!"false".equalsIgnoreCase(env) && !"0".equals(env));
+        }
+
+        private DatabaseInstrumentationConfig resolvedDatabaseConfig() {
+            if (!resolveEnvDbToggle()) {
+                return DatabaseInstrumentationConfig.disabled();
+            }
+            if (databaseConfig != null) {
+                return databaseConfig;
+            }
+            return instrumentDatabase
+                    ? DatabaseInstrumentationConfig.defaults()
+                    : DatabaseInstrumentationConfig.disabled();
+        }
 
         public Builder(String serviceName) {
             this.serviceName = serviceName != null ? serviceName : "java-service";
@@ -102,6 +123,15 @@ public class DoomwatchConfig {
 
         public Builder instrumentDatabase(boolean instrumentDatabase) {
             this.instrumentDatabase = instrumentDatabase;
+            this.databaseConfig = instrumentDatabase
+                    ? DatabaseInstrumentationConfig.defaults()
+                    : DatabaseInstrumentationConfig.disabled();
+            return this;
+        }
+
+        public Builder instrumentDatabase(DatabaseInstrumentationConfig databaseConfig) {
+            this.databaseConfig = databaseConfig;
+            this.instrumentDatabase = databaseConfig != null && databaseConfig.isEnabled();
             return this;
         }
 

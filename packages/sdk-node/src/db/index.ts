@@ -1,10 +1,12 @@
 import { DatabasePatchOptions, DatabaseInstrumentationOptions } from './types.js';
 import { instrumentPgTarget, PgPatchOptions } from './patch-pg.js';
+import { instrumentMysqlTarget, MysqlPatchOptions } from './patch-mysql.js';
 import { instrumentRedisTarget, RedisPatchOptions } from './patch-redis.js';
 import { instrumentMongoClient, MongoPatchOptions } from './patch-mongo.js';
 
 export * from './types.js';
 export * from './patch-pg.js';
+export * from './patch-mysql.js';
 export * from './patch-redis.js';
 export * from './patch-mongo.js';
 
@@ -67,7 +69,28 @@ export function patchDatabaseDrivers(options: DatabasePatchOptions): void {
     }
   }
 
-  // 4. Redis (ioredis) auto-patching
+  // 4. MySQL (mysql2) auto-patching
+  if (resolvedConfig.mysql !== false) {
+    for (const pkgName of ['mysql2', 'mysql2/promise']) {
+      try {
+        safeDynamicImport(pkgName)
+          .then((mysqlModule: any) => {
+            const mysql = mysqlModule.default || mysqlModule;
+            if (mysql.Connection) instrumentMysqlTarget(mysql.Connection, { serviceName, exporter, maxStatementBytes });
+            if (mysql.Pool) instrumentMysqlTarget(mysql.Pool, { serviceName, exporter, maxStatementBytes });
+            if (mysql.PromiseConnection) instrumentMysqlTarget(mysql.PromiseConnection, { serviceName, exporter, maxStatementBytes });
+            if (mysql.PromisePool) instrumentMysqlTarget(mysql.PromisePool, { serviceName, exporter, maxStatementBytes });
+          })
+          .catch(() => {
+            // 'mysql2' not installed; silently skip
+          });
+      } catch {
+        // Silently skip
+      }
+    }
+  }
+
+  // 5. Redis (ioredis and node-redis) auto-patching
   if (resolvedConfig.redis !== false) {
     try {
       safeDynamicImport('ioredis')
@@ -81,9 +104,29 @@ export function patchDatabaseDrivers(options: DatabasePatchOptions): void {
     } catch {
       // Silently skip
     }
+
+    try {
+      safeDynamicImport('redis')
+        .then((nodeRedisModule: any) => {
+          const mod = nodeRedisModule.default || nodeRedisModule;
+          if (mod && typeof mod.createClient === 'function') {
+            const origCreateClient = mod.createClient;
+            mod.createClient = function patchedCreateClient(...args: any[]) {
+              const client = origCreateClient.apply(this, args);
+              instrumentRedisTarget(client, { serviceName, exporter, maxStatementBytes });
+              return client;
+            };
+          }
+        })
+        .catch(() => {
+          // 'redis' not installed; silently skip
+        });
+    } catch {
+      // Silently skip
+    }
   }
 
-  // 5. MongoDB auto-patching
+  // 6. MongoDB auto-patching
   if (resolvedConfig.mongodb !== false) {
     try {
       safeDynamicImport('mongodb')

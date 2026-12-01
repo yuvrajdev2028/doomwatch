@@ -648,6 +648,15 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       <option value="mongodb">MongoDB</option>
       <option value="redis">Redis</option>
       <option value="mysql">MySQL</option>
+      <option value="memcached">Memcached</option>
+    </select>
+
+    <select id="min-db-duration-select" class="select-input" onchange="handleFilterChange()">
+      <option value="">Any DB Latency</option>
+      <option value="50">DB &gt; 50ms</option>
+      <option value="100">Slow DB (&gt; 100ms)</option>
+      <option value="500">Very Slow DB (&gt; 500ms)</option>
+      <option value="1000">Critical DB (&gt; 1000ms)</option>
     </select>
 
     <label class="checkbox-label">
@@ -739,10 +748,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         const service = document.getElementById('service-select').value;
         const errorsOnly = document.getElementById('errors-only-cb').checked;
         const dbSystem = document.getElementById('db-select')?.value;
+        const minDbDuration = document.getElementById('min-db-duration-select')?.value;
 
         if (service) params.set('service', service);
         if (errorsOnly) params.set('has_error', 'true');
         if (dbSystem) params.set('db_system', dbSystem);
+        if (minDbDuration) params.set('min_db_duration_ms', minDbDuration);
 
         const res = await fetch(\`/v1/traces?\${params.toString()}\`);
         if (!res.ok) return;
