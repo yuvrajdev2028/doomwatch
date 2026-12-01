@@ -8,9 +8,11 @@ from doomwatch import (
     DatabaseInstrumentationConfig,
     Doomwatch,
     DoomwatchPyMongoListener,
+    instrument_memcached_client,
     instrument_redis_client,
     instrument_sql_connection,
     instrument_sql_cursor,
+    sanitize_memcached_command,
     sanitize_mongo_filter,
     sanitize_redis_command,
     sanitize_sql_query,
@@ -92,6 +94,15 @@ class TestPythonDbSanitizers(unittest.TestCase):
 
         get_res = sanitize_redis_command("GET", ["session:99"])
         self.assertEqual(get_res.statement, "GET session:99")
+
+    def test_memcached_command_sanitization(self):
+        set_res = sanitize_memcached_command("set", "profile:42")
+        self.assertEqual(set_res.operation, "SET")
+        self.assertEqual(set_res.key, "profile:42")
+        self.assertEqual(set_res.statement, "SET profile:42 [REDACTED]")
+
+        get_res = sanitize_memcached_command("get", "profile:42")
+        self.assertEqual(get_res.statement, "GET profile:42")
 
 
 class TestPythonDbConfigAndInstrumentation(unittest.TestCase):
@@ -308,6 +319,40 @@ class TestPythonDbConfigAndInstrumentation(unittest.TestCase):
 
         self.assertIsNotNone(fail_span.error)
         self.assertEqual(fail_span.error.name, "DuplicateKey")
+
+    def test_memcached_instrumentation(self):
+        exporter = _MockExporter()
+        sdk = Doomwatch.init(
+            service_name="session-py",
+            auto_patch_http=False,
+            instrument_database=False,
+        )
+        sdk.exporter = exporter
+
+        class FakeMemcached:
+            def get(self, key):
+                return '{"user":"alice"}' if key == "user:hit" else None
+
+            def set(self, key, value, expire=0):
+                return True
+
+        mc = FakeMemcached()
+        instrument_memcached_client(mc, "session-py", exporter)
+
+        with Doomwatch.start_span("GET /me", span_kind="SERVER") as parent_span:
+            self.assertIsNotNone(mc.get("user:hit"))
+            self.assertIsNone(mc.get("user:miss"))
+            self.assertTrue(mc.set("user:1", "secret-pii", expire=60))
+
+        self.assertEqual(len(exporter.recorded_spans), 4)
+        hit_span, miss_span, set_span, _ = exporter.recorded_spans
+        self.assertEqual(hit_span.trace_id, parent_span.trace_id)
+        self.assertEqual(hit_span.parent_span_id, parent_span.span_id)
+        self.assertEqual(hit_span.db.system, "memcached")
+        self.assertTrue(hit_span.db.cache_hit)
+        self.assertFalse(miss_span.db.cache_hit)
+        self.assertEqual(set_span.db.statement, "SET user:1 [REDACTED]")
+        self.assertNotIn("secret-pii", set_span.db.statement)
 
 
 if __name__ == "__main__":

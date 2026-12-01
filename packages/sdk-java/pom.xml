@@ -44,6 +44,14 @@
             <scope>provided</scope>
         </dependency>
 
+        <!-- Spring Beans (Optional / Provided for DataSource BeanPostProcessor) -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-beans</artifactId>
+            <version>6.2.12</version>
+            <scope>provided</scope>
+        </dependency>
+
         <!-- MongoDB Driver Core (Optional / Provided for CommandListener) -->
         <dependency>
             <groupId>org.mongodb</groupId>

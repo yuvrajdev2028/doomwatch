@@ -7,6 +7,7 @@ public class DatabaseInstrumentationConfig {
     private final boolean postgres;
     private final boolean mysql;
     private final boolean redis;
+    private final boolean memcached;
     private final int maxStatementBytes;
 
     private DatabaseInstrumentationConfig(Builder builder) {
@@ -15,6 +16,7 @@ public class DatabaseInstrumentationConfig {
         this.postgres = builder.postgres;
         this.mysql = builder.mysql;
         this.redis = builder.redis;
+        this.memcached = builder.memcached;
         this.maxStatementBytes = builder.maxStatementBytes;
     }
 
@@ -35,6 +37,7 @@ public class DatabaseInstrumentationConfig {
     public boolean isPostgres() { return enabled && postgres; }
     public boolean isMysql() { return enabled && mysql; }
     public boolean isRedis() { return enabled && redis; }
+    public boolean isMemcached() { return enabled && memcached; }
     public int getMaxStatementBytes() { return maxStatementBytes; }
 
     public static class Builder {
@@ -43,6 +46,7 @@ public class DatabaseInstrumentationConfig {
         private boolean postgres = true;
         private boolean mysql = true;
         private boolean redis = true;
+        private boolean memcached = true;
         private int maxStatementBytes = 2048;
 
         public Builder enabled(boolean enabled) {
@@ -67,6 +71,11 @@ public class DatabaseInstrumentationConfig {
 
         public Builder redis(boolean redis) {
             this.redis = redis;
+            return this;
+        }
+
+        public Builder memcached(boolean memcached) {
+            this.memcached = memcached;
             return this;
         }
 

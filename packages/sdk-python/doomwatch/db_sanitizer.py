@@ -24,6 +24,13 @@ class RedisSanitizeResult:
     key: Optional[str] = None
 
 
+@dataclass
+class MemcachedSanitizeResult:
+    statement: str
+    operation: str
+    key: Optional[str] = None
+
+
 _UUID_RE = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
 )
@@ -210,3 +217,42 @@ def sanitize_redis_command(
     statement = f"{operation} {' '.join(safe_args)}".strip()
     statement = _truncate_utf8(statement, max_bytes)
     return RedisSanitizeResult(statement=statement, operation=operation, key=key)
+
+
+def sanitize_memcached_command(
+    command: str, key_or_keys: Any = None, max_bytes: int = 2048
+) -> MemcachedSanitizeResult:
+    """
+    Sanitizes Memcached commands by retaining command names and keys
+    while redacting cached values (SET, ADD, REPLACE, APPEND, PREPEND, CAS).
+    """
+    operation = (command or "COMMAND").upper()
+    if isinstance(key_or_keys, (list, tuple)):
+        keys = [
+            k.decode("utf-8", errors="replace") if isinstance(k, (bytes, bytearray)) else str(k)
+            for k in key_or_keys
+        ]
+    elif key_or_keys is not None:
+        keys = [
+            key_or_keys.decode("utf-8", errors="replace")
+            if isinstance(key_or_keys, (bytes, bytearray))
+            else str(key_or_keys)
+        ]
+    else:
+        keys = []
+
+    primary_key = keys[0] if keys else None
+    write_ops = {"SET", "ADD", "REPLACE", "APPEND", "PREPEND", "CAS"}
+    if operation in write_ops:
+        statement = (
+            f"{operation} {primary_key} [REDACTED]"
+            if primary_key
+            else f"{operation} [REDACTED]"
+        )
+    else:
+        statement = f"{operation} {' '.join(keys)}".strip() if keys else operation
+
+    statement = _truncate_utf8(statement, max_bytes)
+    return MemcachedSanitizeResult(
+        statement=statement, operation=operation, key=primary_key
+    )

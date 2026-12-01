@@ -15,7 +15,9 @@ import { DoomwatchExporter } from './exporter.js';
 import {
   instrumentPgTarget,
   instrumentMysqlTarget,
+  instrumentPrismaClient,
   instrumentRedisTarget,
+  instrumentMemcachedTarget,
   instrumentMongoClient,
   patchDatabaseDrivers
 } from './db/index.js';
@@ -324,6 +326,112 @@ describe('Database & Cache Auto-Instrumentation (Config-Driven)', () => {
       assert.strictEqual(selectSpan.db?.operation, 'SELECT');
       assert.strictEqual(selectSpan.db?.rows_affected, 2);
       assert.ok(!selectSpan.db?.statement?.includes('cust-7'));
+    });
+  });
+
+  describe('Prisma ORM Auto-Instrumentation', () => {
+    it('should intercept Prisma $use middleware and raw SQL queries with sanitized args', async () => {
+      initGlobalContextManager();
+      const exporter = new MockExporter();
+
+      const middlewares: Array<(params: any, next: (p: any) => Promise<any>) => Promise<any>> = [];
+      const mockPrisma = {
+        $use: (fn: any) => middlewares.push(fn),
+        $queryRaw: async (_sql: string) => [{ id: 1 }, { id: 2 }],
+        runOperation: async (params: any) => {
+          let idx = 0;
+          const next = async (p: any): Promise<any> => {
+            if (idx < middlewares.length) {
+              return middlewares[idx++](p, next);
+            }
+            return [{ id: 10, email: 'alice@example.com' }];
+          };
+          return next(params);
+        }
+      };
+
+      instrumentPrismaClient(mockPrisma, {
+        serviceName: 'users-service',
+        exporter,
+        system: 'postgresql'
+      });
+
+      const traceCtx: TraceContext = {
+        trace_id: generateTraceId(),
+        span_id: generateSpanId(),
+        parent_span_id: null
+      };
+
+      const rootSpan: Span = {
+        trace_id: traceCtx.trace_id,
+        span_id: traceCtx.span_id,
+        service_name: 'users-service',
+        runtime: 'node-test',
+        span_kind: 'SERVER',
+        name: 'GET /users',
+        start_time_unix_ms: Date.now(),
+        end_time_unix_ms: 0,
+        duration_ms: 0
+      };
+
+      await runInTraceContext(traceCtx, rootSpan, async () => {
+        await mockPrisma.runOperation({
+          model: 'User',
+          action: 'findMany',
+          args: { where: { email: 'alice@example.com', age: { gt: 21 } } }
+        });
+        await mockPrisma.$queryRaw("SELECT * FROM users WHERE org_id = 42");
+      });
+
+      assert.strictEqual(exporter.recordedSpans.length, 2);
+      const ormSpan = exporter.recordedSpans[0];
+      assert.strictEqual(ormSpan.trace_id, traceCtx.trace_id);
+      assert.strictEqual(ormSpan.parent_span_id, rootSpan.span_id);
+      assert.strictEqual(ormSpan.db?.system, 'postgresql');
+      assert.strictEqual(ormSpan.db?.operation, 'findMany');
+      assert.strictEqual(ormSpan.db?.collection_or_table, 'User');
+      assert.strictEqual(ormSpan.db?.rows_affected, 1);
+      assert.ok(!ormSpan.db?.statement?.includes('alice@example.com'));
+      assert.ok(!ormSpan.db?.statement?.includes('21'));
+
+      const rawSpan = exporter.recordedSpans[1];
+      assert.strictEqual(rawSpan.db?.operation, 'SELECT');
+      assert.strictEqual(rawSpan.db?.collection_or_table, 'users');
+      assert.ok(!rawSpan.db?.statement?.includes('42'));
+    });
+  });
+
+  describe('Memcached Auto-Instrumentation', () => {
+    it('should intercept Memcached GET hit/miss and redact SET values', async () => {
+      initGlobalContextManager();
+      const exporter = new MockExporter();
+
+      const mockMemcached = {
+        get: (key: string, cb: (err: any, data?: any) => void) => {
+          cb(null, key === 'profile:hit' ? '{"name":"Alice"}' : undefined);
+        },
+        set: async (_key: string, _val: string, _ttl: number) => true
+      };
+
+      instrumentMemcachedTarget(mockMemcached, {
+        serviceName: 'session-service',
+        exporter
+      });
+
+      await new Promise<void>((resolve) => {
+        mockMemcached.get('profile:hit', () => resolve());
+      });
+      await new Promise<void>((resolve) => {
+        mockMemcached.get('profile:miss', () => resolve());
+      });
+      await mockMemcached.set('profile:1', 'super-secret-pii', 300);
+
+      assert.strictEqual(exporter.recordedSpans.length, 3);
+      assert.strictEqual(exporter.recordedSpans[0].db?.system, 'memcached');
+      assert.strictEqual(exporter.recordedSpans[0].db?.cache_hit, true);
+      assert.strictEqual(exporter.recordedSpans[1].db?.cache_hit, false);
+      assert.strictEqual(exporter.recordedSpans[2].db?.statement, 'SET profile:1 [REDACTED]');
+      assert.ok(!exporter.recordedSpans[2].db?.statement?.includes('super-secret-pii'));
     });
   });
 

@@ -13,6 +13,7 @@ import io.doomwatch.db.*;
 import io.doomwatch.exporter.DoomwatchExporter;
 import io.doomwatch.model.Span;
 import io.doomwatch.model.SpanKind;
+import io.doomwatch.spring.DoomwatchDataSourceBeanPostProcessor;
 import org.bson.BsonArray;
 import org.bson.BsonDocument;
 import org.bson.BsonInt32;
@@ -51,6 +52,11 @@ class DatabaseInstrumentationTest {
         String get(String key);
         String set(String key, String value);
         String hset(String key, String field, String value);
+    }
+
+    public interface FakeMemcachedClient {
+        Object get(String key);
+        boolean set(String key, int exp, Object value);
     }
 
     @AfterEach
@@ -294,5 +300,66 @@ class DatabaseInstrumentationTest {
         assertEquals(Boolean.FALSE, exporter.spans.get(1).getDb().getCacheHit());
         assertFalse(exporter.spans.get(2).getDb().getStatement().contains("my-password-value"));
         assertEquals("SET session:1 [REDACTED]", exporter.spans.get(2).getDb().getStatement());
+    }
+
+    @Test
+    void testMemcachedProxyAndSanitizer() {
+        QuerySanitizer.MemcachedSanitizeResult mcSet = QuerySanitizer.sanitizeMemcachedCommand(
+                "set", List.of("profile:99"), 2048);
+        assertEquals("SET", mcSet.getOperation());
+        assertEquals("profile:99", mcSet.getKey());
+        assertEquals("SET profile:99 [REDACTED]", mcSet.getStatement());
+
+        MockExporter exporter = new MockExporter();
+        Doomwatch.init(DoomwatchConfig.builder("cache-java").build());
+
+        FakeMemcachedClient target = new FakeMemcachedClient() {
+            @Override
+            public Object get(String key) {
+                return "item:hit".equals(key) ? "{\"ok\":true}" : null;
+            }
+
+            @Override
+            public boolean set(String key, int exp, Object value) {
+                return true;
+            }
+        };
+
+        FakeMemcachedClient mc = DoomwatchMemcachedHelper.wrapClient(
+                FakeMemcachedClient.class, target, "cache-java", exporter, DatabaseInstrumentationConfig.defaults());
+
+        try (TraceScope ignored = Doomwatch.startSpan("GET /catalog", SpanKind.SERVER, null)) {
+            assertNotNull(mc.get("item:hit"));
+            assertNull(mc.get("item:miss"));
+            assertTrue(mc.set("item:1", 300, "secret-payload"));
+        }
+
+        assertEquals(3, exporter.spans.size());
+        assertEquals("memcached", exporter.spans.get(0).getDb().getSystem());
+        assertEquals(Boolean.TRUE, exporter.spans.get(0).getDb().getCacheHit());
+        assertEquals(Boolean.FALSE, exporter.spans.get(1).getDb().getCacheHit());
+        assertEquals("SET item:1 [REDACTED]", exporter.spans.get(2).getDb().getStatement());
+        assertFalse(exporter.spans.get(2).getDb().getStatement().contains("secret-payload"));
+    }
+
+    @Test
+    void testSpringBeanPostProcessorWrapsDataSourceAndRespectsOptOut() {
+        MockExporter exporter = new MockExporter();
+        DataSource rawDs = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (p, m, a) -> null
+        );
+        String nonDsBean = "regularServiceBean";
+
+        DoomwatchDataSourceBeanPostProcessor enabledProcessor =
+                new DoomwatchDataSourceBeanPostProcessor("spring-app", exporter, DatabaseInstrumentationConfig.defaults());
+        assertSame(nonDsBean, enabledProcessor.postProcessAfterInitialization(nonDsBean, "svc"));
+        Object wrapped = enabledProcessor.postProcessAfterInitialization(rawDs, "dataSource");
+        assertTrue(wrapped instanceof DoomwatchDataSource);
+
+        DoomwatchDataSourceBeanPostProcessor disabledProcessor =
+                new DoomwatchDataSourceBeanPostProcessor("spring-app", exporter, DatabaseInstrumentationConfig.disabled());
+        assertSame(rawDs, disabledProcessor.postProcessAfterInitialization(rawDs, "dataSource"));
     }
 }

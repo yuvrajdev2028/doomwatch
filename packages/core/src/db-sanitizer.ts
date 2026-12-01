@@ -14,6 +14,12 @@ export interface RedisSanitizeResult {
   key?: string;
 }
 
+export interface MemcachedSanitizeResult {
+  statement: string;
+  operation: string;
+  key?: string;
+}
+
 /**
  * Strips comments, parameterizes literals (strings, numbers, UUIDs),
  * normalizes whitespace, and truncates SQL statements.
@@ -224,5 +230,43 @@ export function sanitizeRedisCommand(
     statement,
     operation,
     key
+  };
+}
+
+/**
+ * Sanitizes Memcached commands by retaining command names and keys,
+ * while redacting cached values (SET, ADD, REPLACE, APPEND, PREPEND, CAS).
+ */
+export function sanitizeMemcachedCommand(
+  command: string,
+  keyOrKeys?: string | string[],
+  maxBytes: number = 2048
+): MemcachedSanitizeResult {
+  const operation = (command || 'COMMAND').toUpperCase();
+  const keys = Array.isArray(keyOrKeys)
+    ? keyOrKeys.map(String)
+    : keyOrKeys !== undefined && keyOrKeys !== null
+      ? [String(keyOrKeys)]
+      : [];
+  const primaryKey = keys[0];
+
+  const writeOps = new Set(['SET', 'ADD', 'REPLACE', 'APPEND', 'PREPEND', 'CAS']);
+  let statement: string;
+
+  if (writeOps.has(operation)) {
+    statement = primaryKey ? `${operation} ${primaryKey} [REDACTED]` : `${operation} [REDACTED]`;
+  } else {
+    statement = keys.length > 0 ? `${operation} ${keys.join(' ')}` : operation;
+  }
+
+  if (Buffer.byteLength(statement, 'utf8') > maxBytes) {
+    statement =
+      Buffer.from(statement, 'utf8').subarray(0, maxBytes).toString('utf8') + '... [TRUNCATED]';
+  }
+
+  return {
+    statement,
+    operation,
+    key: primaryKey
   };
 }

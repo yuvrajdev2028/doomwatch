@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   sanitizeSqlQuery,
   sanitizeMongoFilter,
-  sanitizeRedisCommand
+  sanitizeRedisCommand,
+  sanitizeMemcachedCommand
 } from './db-sanitizer.js';
 
 describe('Database & Cache Sanitization Engine', () => {
@@ -118,6 +119,23 @@ describe('Database & Cache Sanitization Engine', () => {
     it('should redact AUTH passwords completely', () => {
       const authCmd = sanitizeRedisCommand('AUTH', ['my_secret_password']);
       assert.equal(authCmd.statement, 'AUTH [REDACTED]');
+    });
+  });
+
+  describe('Memcached Command Sanitization', () => {
+    it('should redact values on SET/ADD/REPLACE while preserving GET/DEL keys', () => {
+      const setCmd = sanitizeMemcachedCommand('set', 'user:session:42');
+      assert.equal(setCmd.operation, 'SET');
+      assert.equal(setCmd.key, 'user:session:42');
+      assert.equal(setCmd.statement, 'SET user:session:42 [REDACTED]');
+
+      const getCmd = sanitizeMemcachedCommand('get', 'user:session:42');
+      assert.equal(getCmd.operation, 'GET');
+      assert.equal(getCmd.statement, 'GET user:session:42');
+
+      const multiCmd = sanitizeMemcachedCommand('getMulti', ['k1', 'k2']);
+      assert.equal(multiCmd.key, 'k1');
+      assert.equal(multiCmd.statement, 'GETMULTI k1 k2');
     });
   });
 });

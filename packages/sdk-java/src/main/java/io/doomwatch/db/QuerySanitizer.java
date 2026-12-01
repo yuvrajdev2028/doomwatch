@@ -68,6 +68,22 @@ public final class QuerySanitizer {
         public String getKey() { return key; }
     }
 
+    public static final class MemcachedSanitizeResult {
+        private final String statement;
+        private final String operation;
+        private final String key;
+
+        public MemcachedSanitizeResult(String statement, String operation, String key) {
+            this.statement = statement;
+            this.operation = operation;
+            this.key = key;
+        }
+
+        public String getStatement() { return statement; }
+        public String getOperation() { return operation; }
+        public String getKey() { return key; }
+    }
+
     public static SqlSanitizeResult sanitizeSqlQuery(String sql, int maxBytes) {
         if (sql == null || sql.isEmpty()) {
             return new SqlSanitizeResult("", "UNKNOWN", null);
@@ -224,6 +240,26 @@ public final class QuerySanitizer {
         String statement = (operation + " " + String.join(" ", safeArgs)).trim();
         statement = truncateUtf8(statement, cap);
         return new RedisSanitizeResult(statement, operation, key);
+    }
+
+    public static MemcachedSanitizeResult sanitizeMemcachedCommand(String command, List<String> keys, int maxBytes) {
+        int cap = maxBytes > 0 ? maxBytes : 2048;
+        String operation = (command != null && !command.isEmpty())
+                ? command.toUpperCase(Locale.ROOT)
+                : "COMMAND";
+        List<String> safeKeys = keys != null ? keys : Collections.emptyList();
+        String primaryKey = safeKeys.isEmpty() ? null : safeKeys.get(0);
+
+        boolean isWrite = "SET".equals(operation) || "ADD".equals(operation) || "REPLACE".equals(operation)
+                || "APPEND".equals(operation) || "PREPEND".equals(operation) || "CAS".equals(operation);
+        String statement;
+        if (isWrite) {
+            statement = primaryKey != null ? operation + " " + primaryKey + " [REDACTED]" : operation + " [REDACTED]";
+        } else {
+            statement = safeKeys.isEmpty() ? operation : operation + " " + String.join(" ", safeKeys);
+        }
+        statement = truncateUtf8(statement, cap);
+        return new MemcachedSanitizeResult(statement, operation, primaryKey);
     }
 
     private static String findFirstGroup(Pattern pattern, String input) {

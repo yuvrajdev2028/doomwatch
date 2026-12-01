@@ -6,10 +6,13 @@ import {
   patchDatabaseDrivers,
   instrumentPgTarget,
   instrumentMysqlTarget,
+  instrumentPrismaClient,
   instrumentRedisTarget,
+  instrumentMemcachedTarget,
   instrumentMongoClient,
   DatabaseInstrumentationOptions
 } from './db/index.js';
+import { DatabaseSystem } from '@doomwatch/core';
 
 export interface DoomwatchNodeConfig {
   serviceName: string;
@@ -173,7 +176,9 @@ export class DoomwatchNodeSdk {
     return this.exporter;
   }
 
-  private isDatabaseDriverEnabled(driver: 'postgres' | 'mysql' | 'redis' | 'mongodb'): boolean {
+  private isDatabaseDriverEnabled(
+    driver: 'postgres' | 'mysql' | 'prisma' | 'redis' | 'memcached' | 'mongodb'
+  ): boolean {
     const cfg = this.config.instrumentDatabase;
     if (cfg === false) return false;
     if (typeof cfg === 'object') {
@@ -206,9 +211,32 @@ export class DoomwatchNodeSdk {
     });
   }
 
+  public instrumentPrisma<T = any>(
+    prismaClient: T,
+    system: DatabaseSystem = 'postgresql',
+    serviceNameOverride?: string
+  ): T {
+    if (!this.isDatabaseDriverEnabled('prisma')) return prismaClient;
+    return instrumentPrismaClient(prismaClient, {
+      serviceName: serviceNameOverride || this.config.serviceName,
+      exporter: this.exporter,
+      system,
+      maxStatementBytes: this.getMaxStatementBytes()
+    });
+  }
+
   public instrumentRedis(redis: any, serviceNameOverride?: string): void {
     if (!this.isDatabaseDriverEnabled('redis')) return;
     instrumentRedisTarget(redis, {
+      serviceName: serviceNameOverride || this.config.serviceName,
+      exporter: this.exporter,
+      maxStatementBytes: this.getMaxStatementBytes()
+    });
+  }
+
+  public instrumentMemcached(memcachedTarget: any, serviceNameOverride?: string): void {
+    if (!this.isDatabaseDriverEnabled('memcached')) return;
+    instrumentMemcachedTarget(memcachedTarget, {
       serviceName: serviceNameOverride || this.config.serviceName,
       exporter: this.exporter,
       maxStatementBytes: this.getMaxStatementBytes()
@@ -239,6 +267,10 @@ export const Doomwatch = {
   shutdown: () => DoomwatchNodeSdk.getInstance().shutdown(),
   instrumentPg: (pg: any, serviceNameOverride?: string) => DoomwatchNodeSdk.getInstance().instrumentPg(pg, serviceNameOverride),
   instrumentMysql: (mysqlTarget: any, serviceNameOverride?: string) => DoomwatchNodeSdk.getInstance().instrumentMysql(mysqlTarget, serviceNameOverride),
+  instrumentPrisma: <T = any>(prismaClient: T, system: DatabaseSystem = 'postgresql', serviceNameOverride?: string) =>
+    DoomwatchNodeSdk.getInstance().instrumentPrisma(prismaClient, system, serviceNameOverride),
   instrumentRedis: (redis: any, serviceNameOverride?: string) => DoomwatchNodeSdk.getInstance().instrumentRedis(redis, serviceNameOverride),
+  instrumentMemcached: (memcachedTarget: any, serviceNameOverride?: string) =>
+    DoomwatchNodeSdk.getInstance().instrumentMemcached(memcachedTarget, serviceNameOverride),
   instrumentMongoClient: (client: any, serviceNameOverride?: string) => DoomwatchNodeSdk.getInstance().instrumentMongoClient(client, serviceNameOverride)
 };

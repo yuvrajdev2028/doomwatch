@@ -35,9 +35,11 @@ from .redact import (
 from .db_sanitizer import (
     SqlSanitizeResult,
     RedisSanitizeResult,
+    MemcachedSanitizeResult,
     sanitize_sql_query,
     sanitize_mongo_filter,
     sanitize_redis_command,
+    sanitize_memcached_command,
 )
 from .db import (
     DoomwatchPyMongoListener,
@@ -47,6 +49,7 @@ from .db import (
     instrument_sql_connection,
     instrument_sql_cursor,
     instrument_redis_client,
+    instrument_memcached_client,
 )
 from .exporter import DoomwatchExporter
 from .middleware import (
@@ -74,15 +77,18 @@ __all__ = [
     "DoomwatchPyMongoListener",
     "SqlSanitizeResult",
     "RedisSanitizeResult",
+    "MemcachedSanitizeResult",
     "sanitize_sql_query",
     "sanitize_mongo_filter",
     "sanitize_redis_command",
+    "sanitize_memcached_command",
     "patch_database_drivers",
     "unpatch_database_drivers",
     "instrument_sqlalchemy_engine",
     "instrument_sql_connection",
     "instrument_sql_cursor",
     "instrument_redis_client",
+    "instrument_memcached_client",
     "generate_trace_id",
     "generate_span_id",
     "format_traceparent",

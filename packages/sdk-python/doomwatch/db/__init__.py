@@ -9,6 +9,7 @@ from ..exporter import DoomwatchExporter
 from ..types import DatabaseInstrumentationConfig
 from .patch_pymongo import DoomwatchPyMongoListener, patch_pymongo, unpatch_pymongo
 from .patch_redis import instrument_redis_client, patch_redis, unpatch_redis
+from .patch_memcached import instrument_memcached_client, patch_memcached, unpatch_memcached
 from .patch_sql import (
     instrument_sql_connection,
     instrument_sql_cursor,
@@ -38,6 +39,7 @@ def resolve_db_config(
             postgres=config.get("postgres", True),
             mysql=config.get("mysql", True),
             redis=config.get("redis", True),
+            memcached=config.get("memcached", True),
             max_statement_bytes=config.get("max_statement_bytes", 2048),
         )
     return DatabaseInstrumentationConfig(enabled=True)
@@ -84,6 +86,13 @@ def patch_database_drivers(
             max_statement_bytes=resolved.max_statement_bytes,
         )
 
+    if resolved.memcached:
+        patch_memcached(
+            service_name=service_name,
+            exporter=exporter,
+            max_statement_bytes=resolved.max_statement_bytes,
+        )
+
 
 def unpatch_database_drivers() -> None:
     global _IS_DB_PATCHED
@@ -92,6 +101,7 @@ def unpatch_database_drivers() -> None:
     unpatch_pymongo()
     unpatch_sql_drivers()
     unpatch_redis()
+    unpatch_memcached()
     _IS_DB_PATCHED = False
 
 
@@ -104,4 +114,5 @@ __all__ = [
     "instrument_sql_connection",
     "instrument_sql_cursor",
     "instrument_redis_client",
+    "instrument_memcached_client",
 ]

@@ -34,6 +34,7 @@ from .db import (
     instrument_sql_connection as _instrument_sql_connection,
     instrument_sql_cursor as _instrument_sql_cursor,
     instrument_redis_client as _instrument_redis_client,
+    instrument_memcached_client as _instrument_memcached_client,
 )
 
 
@@ -297,6 +298,25 @@ class Doomwatch:
             exporter=instance.exporter,
             max_statement_bytes=db_cfg.max_statement_bytes,
             is_async=is_async,
+        )
+
+    @classmethod
+    def instrument_memcached_client(
+        cls,
+        client: Any,
+        service_name: Optional[str] = None,
+    ) -> Any:
+        instance = cls.get_instance()
+        if not instance:
+            return client
+        db_cfg = resolve_db_config(instance.config.instrument_database)
+        if not db_cfg.enabled or not db_cfg.memcached:
+            return client
+        return _instrument_memcached_client(
+            client,
+            service_name=service_name or instance.config.service_name,
+            exporter=instance.exporter,
+            max_statement_bytes=db_cfg.max_statement_bytes,
         )
 
     @classmethod

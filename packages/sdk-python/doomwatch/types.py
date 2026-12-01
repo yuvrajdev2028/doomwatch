@@ -146,6 +146,7 @@ class DatabaseInstrumentationConfig:
     postgres: bool = True
     mysql: bool = True
     redis: bool = True
+    memcached: bool = True
     max_statement_bytes: int = 2048
 
 

@@ -4,8 +4,10 @@ import io.doomwatch.context.DoomwatchContext;
 import io.doomwatch.context.TraceScope;
 import io.doomwatch.db.DatabaseInstrumentationConfig;
 import io.doomwatch.db.DoomwatchDataSource;
+import io.doomwatch.db.DoomwatchMemcachedHelper;
 import io.doomwatch.db.DoomwatchMongoCommandListener;
 import io.doomwatch.db.DoomwatchRedisHelper;
+import io.doomwatch.spring.DoomwatchDataSourceBeanPostProcessor;
 import io.doomwatch.exporter.DoomwatchExporter;
 import io.doomwatch.model.Span;
 import io.doomwatch.model.SpanKind;
@@ -211,6 +213,50 @@ public class Doomwatch {
                 dbCfg.isRedis(),
                 execution
         );
+    }
+
+    /**
+     * Wraps a Memcached client interface for automatic span tracing.
+     */
+    public static <I, T extends I> I wrapMemcachedClient(Class<I> iface, T target) {
+        Doomwatch current = getInstance();
+        if (current == null) return target;
+        return DoomwatchMemcachedHelper.wrapClient(
+                iface,
+                target,
+                current.config.getServiceName(),
+                current.exporter,
+                current.config.getDatabaseConfig()
+        );
+    }
+
+    /**
+     * Executes and traces a single Memcached command block.
+     */
+    public static <T> T traceMemcachedCommand(
+            String command,
+            List<String> keys,
+            DoomwatchMemcachedHelper.CheckedSupplier<T> execution
+    ) throws Exception {
+        Doomwatch current = getInstance();
+        if (current == null) return execution.get();
+        DatabaseInstrumentationConfig dbCfg = current.config.getDatabaseConfig();
+        return DoomwatchMemcachedHelper.traceCommand(
+                command,
+                keys,
+                current.config.getServiceName(),
+                current.exporter,
+                dbCfg.getMaxStatementBytes(),
+                dbCfg.isMemcached(),
+                execution
+        );
+    }
+
+    /**
+     * Returns a Spring BeanPostProcessor that automatically instruments DataSource beans.
+     */
+    public static DoomwatchDataSourceBeanPostProcessor dataSourceBeanPostProcessor() {
+        return new DoomwatchDataSourceBeanPostProcessor();
     }
 
     public static void flush() {

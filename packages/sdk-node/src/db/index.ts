@@ -1,13 +1,17 @@
 import { DatabasePatchOptions, DatabaseInstrumentationOptions } from './types.js';
 import { instrumentPgTarget, PgPatchOptions } from './patch-pg.js';
 import { instrumentMysqlTarget, MysqlPatchOptions } from './patch-mysql.js';
+import { instrumentPrismaClient, PrismaPatchOptions } from './patch-prisma.js';
 import { instrumentRedisTarget, RedisPatchOptions } from './patch-redis.js';
+import { instrumentMemcachedTarget, MemcachedPatchOptions } from './patch-memcached.js';
 import { instrumentMongoClient, MongoPatchOptions } from './patch-mongo.js';
 
 export * from './types.js';
 export * from './patch-pg.js';
 export * from './patch-mysql.js';
+export * from './patch-prisma.js';
 export * from './patch-redis.js';
+export * from './patch-memcached.js';
 export * from './patch-mongo.js';
 
 let isPatched = false;
@@ -142,6 +146,62 @@ export function patchDatabaseDrivers(options: DatabasePatchOptions): void {
         })
         .catch(() => {
           // 'mongodb' not installed; silently skip
+        });
+    } catch {
+      // Silently skip
+    }
+  }
+
+  // 7. Memcached (memcached / memjs) auto-patching
+  if (resolvedConfig.memcached !== false) {
+    try {
+      safeDynamicImport('memcached')
+        .then((mcModule: any) => {
+          const Memcached = mcModule.default || mcModule;
+          if (Memcached) {
+            instrumentMemcachedTarget(Memcached, { serviceName, exporter, maxStatementBytes });
+          }
+        })
+        .catch(() => {
+          // 'memcached' not installed; silently skip
+        });
+    } catch {
+      // Silently skip
+    }
+
+    try {
+      safeDynamicImport('memjs')
+        .then((memjsModule: any) => {
+          const memjs = memjsModule.default || memjsModule;
+          if (memjs && memjs.Client) {
+            instrumentMemcachedTarget(memjs.Client, { serviceName, exporter, maxStatementBytes });
+          }
+        })
+        .catch(() => {
+          // 'memjs' not installed; silently skip
+        });
+    } catch {
+      // Silently skip
+    }
+  }
+
+  // 8. Prisma ORM auto-patching
+  if (resolvedConfig.prisma !== false) {
+    try {
+      safeDynamicImport('@prisma/client')
+        .then((prismaModule: any) => {
+          const mod = prismaModule.default || prismaModule;
+          const PrismaClient = mod?.PrismaClient;
+          if (PrismaClient && PrismaClient.prototype && typeof PrismaClient.prototype.$connect === 'function') {
+            const origConnect = PrismaClient.prototype.$connect;
+            PrismaClient.prototype.$connect = function patchedPrismaConnect(this: any, ...args: any[]) {
+              instrumentPrismaClient(this, { serviceName, exporter, maxStatementBytes });
+              return origConnect.apply(this, args);
+            };
+          }
+        })
+        .catch(() => {
+          // '@prisma/client' not installed; silently skip
         });
     } catch {
       // Silently skip
