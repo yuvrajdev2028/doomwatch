@@ -3,6 +3,6 @@
   "version": "0.1.0",
   "description": "Doomwatch Java / JVM SDK wrapper and scripts",
   "scripts": {
-    "test": "mvn test -q"
+    "test": "mvn -f reactor-pom.xml test -q"
   }
 }

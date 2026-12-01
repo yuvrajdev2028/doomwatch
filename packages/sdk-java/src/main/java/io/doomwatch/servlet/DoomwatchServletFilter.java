@@ -15,6 +15,8 @@ import java.util.*;
 
 public class DoomwatchServletFilter implements Filter {
 
+    public static final String ATTR_SPAN = "io.doomwatch.span";
+
     private final String serviceName;
     private final DoomwatchExporter exporter;
     private final int maxBodyBytes;
@@ -91,6 +93,7 @@ public class DoomwatchServletFilter implements Filter {
         httpData.setRoute(uri);
         httpData.setRequestHeaders(Sanitizer.redactHeaders(incomingHeaders));
         span.setHttp(httpData);
+        httpRequest.setAttribute(ATTR_SPAN, span);
 
         Throwable thrownError = null;
         try (TraceScope scope = DoomwatchContext.withTraceContext(traceCtx, span)) {

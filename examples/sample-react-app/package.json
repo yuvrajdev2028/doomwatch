@@ -1,0 +1,28 @@
+{
+  "name": "example-sample-react-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Interactive React Storefront Demo wired to @doomwatch/react",
+  "main": "dist/server.js",
+  "types": "dist/App.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "clean": "rm -rf dist",
+    "start": "node dist/server.js",
+    "test": "node --test dist/**/*.test.js"
+  },
+  "dependencies": {
+    "@doomwatch/core": "*",
+    "@doomwatch/react": "*",
+    "react": "^18.3.1"
+  },
+  "devDependencies": {
+    "@doomwatch/collector": "*",
+    "@types/node": "^20.12.7",
+    "@types/react": "^18.3.1",
+    "example-service-a": "*",
+    "example-service-b": "*",
+    "typescript": "^5.4.5"
+  }
+}

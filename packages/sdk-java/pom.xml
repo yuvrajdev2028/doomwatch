@@ -44,6 +44,22 @@
             <scope>provided</scope>
         </dependency>
 
+        <!-- Spring WebMVC (Optional / Provided for HandlerInterceptor) -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-webmvc</artifactId>
+            <version>6.2.12</version>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- Apache HttpClient 5 (Optional / Provided for ExecChainHandler) -->
+        <dependency>
+            <groupId>org.apache.httpcomponents.client5</groupId>
+            <artifactId>httpclient5</artifactId>
+            <version>5.5.1</version>
+            <scope>provided</scope>
+        </dependency>
+
         <!-- Spring Beans (Optional / Provided for DataSource BeanPostProcessor) -->
         <dependency>
             <groupId>org.springframework</groupId>

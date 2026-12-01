@@ -15,7 +15,7 @@ import {
   getActiveSpan
 } from './context.js';
 import { DoomwatchExporter } from './exporter.js';
-import { createDoomwatchMiddleware } from './middleware.js';
+import { createDoomwatchMiddleware, createDoomwatchFastifyPlugin } from './middleware.js';
 import { patchHttpClients } from './patch-http.js';
 
 describe('OpenTelemetry Context Management', () => {
@@ -217,5 +217,132 @@ describe('Zero-Touch Outgoing HTTP Interception & Continuation', () => {
 
     assert.strictEqual(receivedHeaders['x-tracing-id'], mockTraceCtx.trace_id);
     assert.strictEqual(receivedHeaders['x-parent-id'], mockTraceCtx.span_id);
+  });
+});
+
+describe('Native Fastify Plugin Adapter', () => {
+  it('should propagate ambient trace context, enrich routes, redact bodies, and capture errors', async () => {
+    initGlobalContextManager();
+
+    const exportedSpans: Span[] = [];
+    const mockExporter = {
+      enqueue: (s: Span) => exportedSpans.push(s),
+      flush: async () => {},
+      stop: async () => {}
+    } as unknown as DoomwatchExporter;
+
+    const plugin = createDoomwatchFastifyPlugin({
+      serviceName: 'fastify-gateway',
+      exporter: mockExporter
+    });
+
+    assert.strictEqual(plugin[Symbol.for('skip-override')], true);
+
+    const hooks: Record<string, Array<(...args: any[]) => any>> = {};
+    const fakeFastify = {
+      addHook(name: string, fn: (...args: any[]) => any) {
+        hooks[name] = hooks[name] || [];
+        hooks[name].push(fn);
+      }
+    };
+
+    await plugin(fakeFastify);
+    assert.ok(hooks['onRequest']?.length === 1);
+    assert.ok(hooks['preHandler']?.length === 1);
+    assert.ok(hooks['onSend']?.length === 1);
+    assert.ok(hooks['onError']?.length === 1);
+    assert.ok(hooks['onResponse']?.length === 1);
+
+    const runHook = (name: string, ...args: any[]) =>
+      new Promise<void>((resolve, reject) => {
+        hooks[name][0](...args, (err?: Error) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
+
+    // 1. Successful request with ambient context continuation & body redaction
+    const incomingTraceId = '11223344556677889900aabbccddeeff';
+    const incomingParentId = 'aabbccddeeff0011';
+    const replyHeaders: Record<string, string> = {};
+    const request: any = {
+      method: 'POST',
+      url: '/api/orders/42?expand=true',
+      routeOptions: { url: '/api/orders/:id' },
+      headers: {
+        traceparent: `00-${incomingTraceId}-${incomingParentId}-01`,
+        authorization: 'Bearer top-secret'
+      },
+      body: { item: 'Laptop', password: 'secret-password' }
+    };
+    const reply: any = {
+      statusCode: 201,
+      header(k: string, v: string) {
+        replyHeaders[k.toLowerCase()] = v;
+      },
+      getHeaders() {
+        return replyHeaders;
+      }
+    };
+
+    let activeTraceInsideHandler: string | null = null;
+    await new Promise<void>((resolve, reject) => {
+      hooks['onRequest'][0](request, reply, async () => {
+        try {
+          await runHook('preHandler', request, reply);
+          activeTraceInsideHandler = getActiveTraceContext()?.trace_id ?? null;
+          await runHook('onSend', request, reply, JSON.stringify({ orderId: 42, token: 'tok-999' }));
+          await runHook('onResponse', request, reply);
+          resolve();
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+
+    assert.strictEqual(activeTraceInsideHandler, incomingTraceId);
+    assert.strictEqual(replyHeaders['x-tracing-id'], incomingTraceId);
+    assert.ok(replyHeaders['traceparent']);
+
+    assert.strictEqual(exportedSpans.length, 1);
+    const okSpan = exportedSpans[0];
+    assert.strictEqual(okSpan.span_kind, 'SERVER');
+    assert.strictEqual(okSpan.service_name, 'fastify-gateway');
+    assert.strictEqual(okSpan.trace_id, incomingTraceId);
+    assert.strictEqual(okSpan.parent_span_id, incomingParentId);
+    assert.strictEqual(okSpan.name, 'POST /api/orders/:id');
+    assert.strictEqual(okSpan.http?.route, '/api/orders/:id');
+    assert.strictEqual(okSpan.http?.status_code, 201);
+    assert.strictEqual((okSpan.http?.request_body as any)?.password, '[REDACTED]');
+    assert.strictEqual((okSpan.http?.response_body as any)?.token, '[REDACTED]');
+
+    // 2. Error request lifecycle
+    const errRequest: any = {
+      method: 'GET',
+      url: '/api/boom',
+      headers: {}
+    };
+    const errReply: any = {
+      statusCode: 500,
+      header() {},
+      getHeaders: () => ({})
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      hooks['onRequest'][0](errRequest, errReply, async () => {
+        try {
+          await runHook('onError', errRequest, errReply, new Error('Fastify route exploded'));
+          await runHook('onResponse', errRequest, errReply);
+          resolve();
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+
+    assert.strictEqual(exportedSpans.length, 2);
+    const errSpan = exportedSpans[1];
+    assert.strictEqual(errSpan.http?.status_code, 500);
+    assert.strictEqual(errSpan.error?.message, 'Fastify route exploded');
   });
 });

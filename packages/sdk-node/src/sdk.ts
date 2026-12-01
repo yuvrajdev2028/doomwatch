@@ -1,6 +1,6 @@
 import { initGlobalContextManager, getActiveTraceContext, getActiveSpan } from './context.js';
 import { DoomwatchExporter } from './exporter.js';
-import { createDoomwatchMiddleware } from './middleware.js';
+import { createDoomwatchMiddleware, createDoomwatchFastifyPlugin } from './middleware.js';
 import { patchHttpClients } from './patch-http.js';
 import {
   patchDatabaseDrivers,
@@ -128,6 +128,18 @@ export class DoomwatchNodeSdk {
    */
   public middleware(serviceNameOverride?: string) {
     return createDoomwatchMiddleware({
+      serviceName: serviceNameOverride || this.config.serviceName,
+      exporter: this.exporter,
+      maxBodyBytes: this.config.maxBodyBytes,
+      redactedKeys: this.config.redactedKeys
+    });
+  }
+
+  /**
+   * Returns a native Fastify plugin for incoming HTTP request tracing & context propagation.
+   */
+  public fastifyPlugin(serviceNameOverride?: string) {
+    return createDoomwatchFastifyPlugin({
       serviceName: serviceNameOverride || this.config.serviceName,
       exporter: this.exporter,
       maxBodyBytes: this.config.maxBodyBytes,

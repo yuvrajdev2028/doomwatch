@@ -103,15 +103,25 @@ def sanitize_payload(
     if payload is None:
         return None
 
+    normalized = payload
+    if isinstance(normalized, (bytes, bytearray)):
+        normalized = normalized.decode("utf-8", errors="replace")
+
+    if isinstance(normalized, str):
+        stripped = normalized.strip()
+        if stripped.startswith("{") or stripped.startswith("["):
+            try:
+                normalized = json.loads(stripped)
+            except Exception:
+                pass
+
     # 1. Redact sensitive values first
-    redacted = redact_data(payload, custom_redact_keys)
+    redacted = redact_data(normalized, custom_redact_keys)
 
     # 2. Enforce byte length limits
     try:
         if isinstance(redacted, str):
             serialized = redacted
-        elif isinstance(redacted, (bytes, bytearray)):
-            serialized = redacted.decode("utf-8", errors="replace")
         else:
             serialized = json.dumps(redacted)
 

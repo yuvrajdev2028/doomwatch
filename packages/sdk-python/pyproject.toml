@@ -25,14 +25,18 @@ dependencies = [
 [project.optional-dependencies]
 fastapi = ["fastapi>=0.95.0", "starlette>=0.27.0"]
 flask = ["flask>=2.0.0"]
+django = ["django>=3.2.0"]
 requests = ["requests>=2.25.0"]
 httpx = ["httpx>=0.23.0"]
+aiohttp = ["aiohttp>=3.8.0"]
 all = [
     "fastapi>=0.95.0",
     "starlette>=0.27.0",
     "flask>=2.0.0",
+    "django>=3.2.0",
     "requests>=2.25.0",
-    "httpx>=0.23.0"
+    "httpx>=0.23.0",
+    "aiohttp>=3.8.0"
 ]
 test = [
     "pytest>=7.0.0",

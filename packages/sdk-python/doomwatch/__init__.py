@@ -55,7 +55,8 @@ from .exporter import DoomwatchExporter
 from .middleware import (
     DoomwatchASGIMiddleware,
     DoomwatchWSGIMiddleware,
-    DoomwatchFlask
+    DoomwatchFlask,
+    DoomwatchDjangoMiddleware,
 )
 from .patch_http import patch_http_clients, unpatch_http_clients
 from .sdk import Doomwatch
@@ -74,6 +75,7 @@ __all__ = [
     "DoomwatchASGIMiddleware",
     "DoomwatchWSGIMiddleware",
     "DoomwatchFlask",
+    "DoomwatchDjangoMiddleware",
     "DoomwatchPyMongoListener",
     "SqlSanitizeResult",
     "RedisSanitizeResult",

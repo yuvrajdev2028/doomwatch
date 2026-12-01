@@ -29,6 +29,7 @@ public class DoomwatchExporter {
     private final HttpClient httpClient;
     private final AtomicBoolean isRunning = new AtomicBoolean(false);
     private final AtomicBoolean isFlushing = new AtomicBoolean(false);
+    private final Object flushLock = new Object();
     private ScheduledExecutorService scheduler;
     private long lastErrorLogTime = 0;
 
@@ -101,19 +102,21 @@ public class DoomwatchExporter {
     }
 
     public void flush() {
-        int pending = queue.size();
-        int processed = 0;
+        synchronized (flushLock) {
+            int pending = queue.size();
+            int processed = 0;
 
-        while (processed < pending && !queue.isEmpty()) {
-            List<Span> batch = pollBatch();
-            if (batch.isEmpty()) {
-                break;
-            }
-            processed += batch.size();
-            boolean success = sendBatch(batch);
-            if (!success) {
-                // If collector is unreachable, don't spin in retry loop
-                break;
+            while (processed < pending && !queue.isEmpty()) {
+                List<Span> batch = pollBatch();
+                if (batch.isEmpty()) {
+                    break;
+                }
+                processed += batch.size();
+                boolean success = sendBatch(batch);
+                if (!success) {
+                    // If collector is unreachable, don't spin in retry loop
+                    break;
+                }
             }
         }
     }
@@ -140,14 +143,16 @@ public class DoomwatchExporter {
             return;
         }
         try {
-            while (!queue.isEmpty()) {
-                List<Span> batch = pollBatch();
-                if (batch.isEmpty()) {
-                    break;
-                }
-                boolean success = sendBatch(batch);
-                if (!success) {
-                    break;
+            synchronized (flushLock) {
+                while (!queue.isEmpty()) {
+                    List<Span> batch = pollBatch();
+                    if (batch.isEmpty()) {
+                        break;
+                    }
+                    boolean success = sendBatch(batch);
+                    if (!success) {
+                        break;
+                    }
                 }
             }
         } finally {
