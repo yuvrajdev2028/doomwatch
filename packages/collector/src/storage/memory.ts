@@ -4,8 +4,9 @@ import { StorageEngine } from './interface.js';
 export class MemoryStorageEngine implements StorageEngine {
   readonly name = 'in-memory';
   private spansByTrace = new Map<string, Span[]>();
-  private allSpans: Span[] = [];
   private healthy = true;
+
+  constructor(private maxTraces: number = 1000) {}
 
   async init(): Promise<void> {
     this.healthy = true;
@@ -13,11 +14,15 @@ export class MemoryStorageEngine implements StorageEngine {
 
   async insertSpans(spans: Span[]): Promise<number> {
     for (const span of spans) {
-      this.allSpans.push(span);
       let list = this.spansByTrace.get(span.trace_id);
       if (!list) {
         list = [];
         this.spansByTrace.set(span.trace_id, list);
+        while (this.spansByTrace.size > this.maxTraces) {
+          const oldestTraceId = this.spansByTrace.keys().next().value;
+          if (!oldestTraceId) break;
+          this.spansByTrace.delete(oldestTraceId);
+        }
       }
       list.push(span);
     }
@@ -131,6 +136,5 @@ export class MemoryStorageEngine implements StorageEngine {
   async close(): Promise<void> {
     this.healthy = false;
     this.spansByTrace.clear();
-    this.allSpans = [];
   }
 }

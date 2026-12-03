@@ -16,6 +16,7 @@ export class DoomwatchBrowserSdk {
   private exporter: BrowserSpanExporter;
   private config: Required<DoomwatchBrowserConfig>;
   private activeTraceId: string | null = null;
+  private activeSpanId: string | null = null;
 
   private constructor(config: DoomwatchBrowserConfig) {
     this.config = {
@@ -40,7 +41,8 @@ export class DoomwatchBrowserSdk {
       collectorUrl: this.config.collectorUrl,
       exporter: this.exporter,
       propagateToUrls: this.config.propagateToUrls,
-      getActiveTraceId: () => this.activeTraceId
+      getActiveTraceId: () => this.activeTraceId,
+      getActiveSpanId: () => this.activeSpanId
     });
 
     if (this.config.debug) {
@@ -73,14 +75,16 @@ export class DoomwatchBrowserSdk {
    * Starts a correlated user interaction trace (e.g. "Checkout Flow")
    * Any API calls made while this interaction is active will automatically inherit this trace ID!
    */
-  public startUserInteraction(actionName: string): { traceId: string; end: (error?: Error) => void } {
+  public startUserInteraction(actionName: string): { traceId: string; spanId: string; end: (error?: Error) => void } {
     const traceId = generateTraceId();
     const spanId = generateSpanId();
     const startTime = Date.now();
     this.activeTraceId = traceId;
+    this.activeSpanId = spanId;
 
     return {
       traceId,
+      spanId,
       end: (error?: Error) => {
         const endTime = Date.now();
         const span: Span = {
@@ -101,12 +105,19 @@ export class DoomwatchBrowserSdk {
         if (this.activeTraceId === traceId) {
           this.activeTraceId = null;
         }
+        if (this.activeSpanId === spanId) {
+          this.activeSpanId = null;
+        }
       }
     };
   }
 
   public getActiveTraceId(): string | null {
     return this.activeTraceId;
+  }
+
+  public getActiveSpanId(): string | null {
+    return this.activeSpanId;
   }
 
   public async flush(): Promise<void> {

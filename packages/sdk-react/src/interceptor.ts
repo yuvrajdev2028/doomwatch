@@ -15,6 +15,7 @@ export interface InterceptorOptions {
   propagateToUrls?: (string | RegExp)[];
   maxBodyBytes?: number;
   getActiveTraceId?: () => string | null;
+  getActiveSpanId?: () => string | null;
 }
 
 let isFetchPatched = false;
@@ -73,7 +74,7 @@ export function patchBrowserHttp(options: InterceptorOptions): void {
       init?: RequestInit
     ): Promise<Response> {
       if (!activeOptions) return originalFetch(input, init);
-      const { serviceName, collectorUrl, exporter, propagateToUrls, getActiveTraceId } = activeOptions;
+      const { serviceName, collectorUrl, exporter, propagateToUrls, getActiveTraceId, getActiveSpanId } = activeOptions;
       const collectorOrigin = new URL(collectorUrl, window.location?.href || 'http://localhost').origin;
 
       const urlStr =
@@ -93,6 +94,7 @@ export function patchBrowserHttp(options: InterceptorOptions): void {
       }
 
       const activeTraceId = getActiveTraceId ? getActiveTraceId() : null;
+      const activeParentSpanId = activeTraceId && getActiveSpanId ? getActiveSpanId() : null;
       const traceId = activeTraceId || generateTraceId();
       const spanId = generateSpanId();
 
@@ -114,7 +116,7 @@ export function patchBrowserHttp(options: InterceptorOptions): void {
       const span: Span = {
         trace_id: traceId,
         span_id: spanId,
-        parent_span_id: null,
+        parent_span_id: activeParentSpanId,
         service_name: serviceName,
         runtime: 'browser',
         span_kind: 'CLIENT',
@@ -187,7 +189,7 @@ export function patchBrowserHttp(options: InterceptorOptions): void {
       const originalSend = xhr.send;
       xhr.send = function (body?: Document | XMLHttpRequestBodyInit | null) {
         if (!activeOptions) return originalSend.apply(xhr, [body]);
-        const { serviceName, collectorUrl, exporter, propagateToUrls, getActiveTraceId } = activeOptions;
+        const { serviceName, collectorUrl, exporter, propagateToUrls, getActiveTraceId, getActiveSpanId } = activeOptions;
         const collectorOrigin = new URL(collectorUrl, window.location?.href || 'http://localhost').origin;
 
         // Skip collector requests
@@ -196,6 +198,7 @@ export function patchBrowserHttp(options: InterceptorOptions): void {
         }
 
         const activeTraceId = getActiveTraceId ? getActiveTraceId() : null;
+        const activeParentSpanId = activeTraceId && getActiveSpanId ? getActiveSpanId() : null;
         traceId = activeTraceId || generateTraceId();
         spanId = generateSpanId();
         startTime = Date.now();
@@ -210,7 +213,7 @@ export function patchBrowserHttp(options: InterceptorOptions): void {
           const span: Span = {
             trace_id: traceId,
             span_id: spanId,
-            parent_span_id: null,
+            parent_span_id: activeParentSpanId,
             service_name: serviceName,
             runtime: 'browser',
             span_kind: 'CLIENT',

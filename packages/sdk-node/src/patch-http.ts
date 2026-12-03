@@ -242,6 +242,31 @@ export function patchHttpClients(options: PatchHttpOptions): void {
       const method = (init?.method || (typeof input === 'object' && 'method' in input ? (input as Request).method : 'GET')).toUpperCase();
       const startTime = Date.now();
 
+      const reqHeadersRecord: Record<string, string> = {};
+      headers.forEach((v, k) => {
+        reqHeadersRecord[k] = v;
+      });
+
+      const parseTextPayload = (raw: string): unknown => {
+        try {
+          return JSON.parse(raw);
+        } catch {
+          return raw;
+        }
+      };
+
+      let requestBody: unknown;
+      const rawInitBody = init?.body;
+      if (typeof rawInitBody === 'string' && rawInitBody.length > 0) {
+        requestBody = sanitizePayload(parseTextPayload(rawInitBody), maxBodyBytes, redactedKeys);
+      } else if (Buffer.isBuffer(rawInitBody) && rawInitBody.length > 0) {
+        requestBody = sanitizePayload(
+          parseTextPayload(rawInitBody.subarray(0, maxBodyBytes + 1).toString('utf8')),
+          maxBodyBytes,
+          redactedKeys
+        );
+      }
+
       const clientSpan: Span = {
         trace_id: traceId,
         span_id: childSpanId,
@@ -256,19 +281,57 @@ export function patchHttpClients(options: PatchHttpOptions): void {
         http: {
           method,
           url: urlStr,
-          route: new URL(urlStr, 'http://localhost').pathname
+          route: new URL(urlStr, 'http://localhost').pathname,
+          request_headers: redactHeaders(reqHeadersRecord),
+          ...(requestBody !== undefined ? { request_body: requestBody } : {})
         }
       };
 
       try {
         const response = await originalFetch(input, { ...init, headers });
-        const endTime = Date.now();
-        clientSpan.end_time_unix_ms = endTime;
-        clientSpan.duration_ms = Math.max(0, endTime - startTime);
 
         if (clientSpan.http) {
           clientSpan.http.status_code = response.status;
+
+          const respHeadersRecord: Record<string, string> = {};
+          response.headers?.forEach?.((v: string, k: string) => {
+            respHeadersRecord[k] = v;
+          });
+          if (Object.keys(respHeadersRecord).length > 0) {
+            clientSpan.http.response_headers = redactHeaders(respHeadersRecord);
+          }
+
+          const contentType = (respHeadersRecord['content-type'] || '').toLowerCase();
+          const shouldCaptureBody =
+            method !== 'HEAD' &&
+            response.status !== 204 &&
+            response.status !== 304 &&
+            response.body != null &&
+            typeof response.clone === 'function' &&
+            !contentType.includes('text/event-stream') &&
+            (contentType === '' ||
+              contentType.includes('json') ||
+              contentType.startsWith('text/'));
+
+          if (shouldCaptureBody) {
+            try {
+              const clonedText = await response.clone().text();
+              if (clonedText.length > 0) {
+                clientSpan.http.response_body = sanitizePayload(
+                  parseTextPayload(clonedText),
+                  maxBodyBytes,
+                  redactedKeys
+                );
+              }
+            } catch {
+              // Ignore body clone/read failures so caller response is unaffected
+            }
+          }
         }
+
+        const endTime = Date.now();
+        clientSpan.end_time_unix_ms = endTime;
+        clientSpan.duration_ms = Math.max(0, endTime - startTime);
 
         if (response.status >= 400) {
           clientSpan.error = {

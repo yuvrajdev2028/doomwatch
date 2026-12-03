@@ -1,0 +1,21 @@
+server:
+  port: ${PORT:4103}
+
+spring:
+  application:
+    name: inventory-service
+  datasource:
+    url: jdbc:h2:mem:inventorydb;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+
+doomwatch:
+  service-name: inventory-service
+  collector-url: ${DOOMWATCH_COLLECTOR_URL:http://localhost:4000}
+  batch-interval-ms: 200
+  batch-size: 5
+  database:
+    enabled: true
+    postgres: true
+    mysql: true

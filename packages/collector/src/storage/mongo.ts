@@ -112,12 +112,6 @@ export class MongoStorageEngine implements StorageEngine {
     if (filter.trace_id) {
       matchStage.trace_id = filter.trace_id;
     }
-    if (filter.service_name) {
-      matchStage.service_name = filter.service_name;
-    }
-    if (filter.status_code !== undefined) {
-      matchStage['http.status_code'] = filter.status_code;
-    }
     if (filter.from_time_ms !== undefined || filter.to_time_ms !== undefined) {
       matchStage.start_time_unix_ms = {};
       if (filter.from_time_ms !== undefined) {
@@ -203,9 +197,22 @@ export class MongoStorageEngine implements StorageEngine {
           },
           earliest_span: { $first: '$spans' }
         }
+      },
+      {
+        $addFields: {
+          resolved_status_code: {
+            $ifNull: ['$root_span.http.status_code', '$earliest_span.http.status_code']
+          }
+        }
       }
     ];
 
+    if (filter.service_name) {
+      pipeline.push({ $match: { service_names: filter.service_name } });
+    }
+    if (filter.status_code !== undefined) {
+      pipeline.push({ $match: { resolved_status_code: filter.status_code } });
+    }
     if (filter.has_error !== undefined) {
       pipeline.push({ $match: { has_error: filter.has_error } });
     }

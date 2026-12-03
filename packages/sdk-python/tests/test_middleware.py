@@ -1,4 +1,6 @@
 import asyncio
+import io
+import json
 import sys
 import types
 import unittest
@@ -82,10 +84,15 @@ class TestMiddlewares(unittest.TestCase):
     def test_wsgi_middleware(self):
         exporter = DoomwatchExporter(collector_url="http://localhost:4000")
 
+        seen_app_body = None
+
         def dummy_wsgi_app(environ, start_response):
+            nonlocal seen_app_body
+            length = int(environ.get("CONTENT_LENGTH") or 0)
+            seen_app_body = environ["wsgi.input"].read(length).decode("utf-8") if length else ""
             headers = [("Content-Type", "application/json")]
             start_response("201 Created", headers)
-            return [b'{"created": true}']
+            return [b'{"created": true, ', b'"token": "resp-secret"}']
 
         middleware = DoomwatchWSGIMiddleware(
             dummy_wsgi_app,
@@ -93,12 +100,15 @@ class TestMiddlewares(unittest.TestCase):
             exporter=exporter
         )
 
+        req_payload = json.dumps({"item": "Air Stride", "password": "pw123"}).encode("utf-8")
         environ = {
             "REQUEST_METHOD": "POST",
             "PATH_INFO": "/orders",
             "QUERY_STRING": "",
             "HTTP_TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
-            "CONTENT_TYPE": "application/json"
+            "CONTENT_TYPE": "application/json",
+            "CONTENT_LENGTH": str(len(req_payload)),
+            "wsgi.input": io.BytesIO(req_payload),
         }
 
         captured_status = None
@@ -110,7 +120,9 @@ class TestMiddlewares(unittest.TestCase):
             captured_headers.extend(response_headers)
 
         body = middleware(environ, mock_start_response)
-        self.assertEqual(list(body), [b'{"created": true}'])
+        self.assertEqual(list(body), [b'{"created": true, ', b'"token": "resp-secret"}'])
+        body.close()
+        self.assertEqual(json.loads(seen_app_body), {"item": "Air Stride", "password": "pw123"})
         self.assertEqual(captured_status, "201 Created")
 
         header_dict = dict(captured_headers)
@@ -125,6 +137,8 @@ class TestMiddlewares(unittest.TestCase):
         self.assertEqual(span.parent_span_id, "00f067aa0ba902b7")
         self.assertEqual(span.http.status_code, 201)
         self.assertEqual(span.service_name, "order-service")
+        self.assertEqual(span.http.request_body, {"item": "Air Stride", "password": "[REDACTED]"})
+        self.assertEqual(span.http.response_body, {"created": True, "token": "[REDACTED]"})
 
     def test_django_middleware_sync_and_async(self):
         exporter = DoomwatchExporter(collector_url="http://localhost:4000")

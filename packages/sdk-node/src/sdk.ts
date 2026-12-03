@@ -1,4 +1,9 @@
-import { initGlobalContextManager, getActiveTraceContext, getActiveSpan } from './context.js';
+import {
+  initGlobalContextManager,
+  getActiveTraceContext,
+  getActiveSpan,
+  runInTraceContext
+} from './context.js';
 import { DoomwatchExporter } from './exporter.js';
 import { createDoomwatchMiddleware, createDoomwatchFastifyPlugin } from './middleware.js';
 import { patchHttpClients } from './patch-http.js';
@@ -12,7 +17,14 @@ import {
   instrumentMongoClient,
   DatabaseInstrumentationOptions
 } from './db/index.js';
-import { DatabaseSystem } from '@doomwatch/core';
+import {
+  DatabaseSystem,
+  Span,
+  SpanKind,
+  TraceContext,
+  generateSpanId,
+  generateTraceId
+} from '@doomwatch/core';
 
 export interface DoomwatchNodeConfig {
   serviceName: string;
@@ -184,6 +196,88 @@ export class DoomwatchNodeSdk {
     }
   }
 
+  /**
+   * Executes a synchronous or asynchronous callback inside a new child (or root) span.
+   */
+  public startSpan<T>(
+    name: string,
+    fnOrOptions:
+      | ((span: Span) => Promise<T> | T)
+      | { kind?: SpanKind; metadata?: Record<string, unknown> },
+    maybeFn?: (span: Span) => Promise<T> | T
+  ): Promise<T> | T {
+    const opts = typeof fnOrOptions === 'function' ? {} : fnOrOptions || {};
+    const fn = typeof fnOrOptions === 'function' ? fnOrOptions : maybeFn;
+    if (!fn) {
+      throw new Error('[Doomwatch SDK] startSpan requires a callback function');
+    }
+
+    const activeCtx = getActiveTraceContext();
+    const activeSpan = getActiveSpan();
+    const traceId = activeCtx?.trace_id || generateTraceId();
+    const spanId = generateSpanId();
+    const parentSpanId = activeSpan?.span_id ?? activeCtx?.span_id ?? null;
+    const startTime = Date.now();
+
+    const span: Span = {
+      trace_id: traceId,
+      span_id: spanId,
+      parent_span_id: parentSpanId,
+      service_name: this.config.serviceName,
+      runtime: `node-${process.version}`,
+      span_kind: opts.kind || 'INTERNAL',
+      name,
+      start_time_unix_ms: startTime,
+      end_time_unix_ms: startTime,
+      duration_ms: 0,
+      metadata: opts.metadata
+    };
+
+    const nextCtx: TraceContext = {
+      trace_id: traceId,
+      span_id: spanId,
+      parent_span_id: parentSpanId,
+      trace_flags: activeCtx?.trace_flags || '01'
+    };
+
+    const finalize = (err?: any) => {
+      const endTime = Date.now();
+      span.end_time_unix_ms = endTime;
+      span.duration_ms = Math.max(0, endTime - startTime);
+      if (err) {
+        span.error = {
+          name: err?.name || 'Error',
+          message: err?.message || String(err),
+          stack: err?.stack
+        };
+      }
+      this.exporter.enqueue(span);
+    };
+
+    return runInTraceContext(nextCtx, span, () => {
+      try {
+        const result = fn(span);
+        if (result && typeof (result as Promise<T>).then === 'function') {
+          return (result as Promise<T>).then(
+            (val) => {
+              finalize();
+              return val;
+            },
+            (err) => {
+              finalize(err);
+              throw err;
+            }
+          );
+        }
+        finalize();
+        return result;
+      } catch (err) {
+        finalize(err);
+        throw err;
+      }
+    });
+  }
+
   public getExporter(): DoomwatchExporter {
     return this.exporter;
   }
@@ -273,6 +367,12 @@ export const Doomwatch = {
   getInstance: DoomwatchNodeSdk.getInstance,
   resetInstance: DoomwatchNodeSdk.resetInstance,
   middleware: (serviceNameOverride?: string) => DoomwatchNodeSdk.getInstance().middleware(serviceNameOverride),
+  fastifyPlugin: (serviceNameOverride?: string) => DoomwatchNodeSdk.getInstance().fastifyPlugin(serviceNameOverride),
+  startSpan: <T>(
+    name: string,
+    fnOrOptions: ((span: Span) => Promise<T> | T) | { kind?: SpanKind; metadata?: Record<string, unknown> },
+    maybeFn?: (span: Span) => Promise<T> | T
+  ) => DoomwatchNodeSdk.getInstance().startSpan(name, fnOrOptions, maybeFn),
   getActiveTraceId: () => DoomwatchNodeSdk.getInstance().getActiveTraceId(),
   getActiveSpanId: () => DoomwatchNodeSdk.getInstance().getActiveSpanId(),
   flush: () => DoomwatchNodeSdk.getInstance().flush(),

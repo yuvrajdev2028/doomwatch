@@ -178,6 +178,21 @@ describe('MemoryStorageEngine DAG & Querying', () => {
     const fastDbOnly = await storage.getTraces({ min_db_duration_ms: 1 });
     assert.strictEqual(fastDbOnly.length, 2);
   });
+
+  it('should evict oldest traces FIFO when maxTraces cap is exceeded', async () => {
+    const storage = new MemoryStorageEngine(2);
+    await storage.init();
+
+    await storage.insertSpans([
+      makeSampleSpan({ trace_id: 't-1', span_id: 's-1' }),
+      makeSampleSpan({ trace_id: 't-2', span_id: 's-2' }),
+      makeSampleSpan({ trace_id: 't-3', span_id: 's-3' })
+    ]);
+
+    assert.strictEqual(await storage.getTraceById('t-1'), null);
+    assert.ok(await storage.getTraceById('t-2'));
+    assert.ok(await storage.getTraceById('t-3'));
+  });
 });
 
 describe('MongoStorageEngine Aggregation & Trace Computation', () => {

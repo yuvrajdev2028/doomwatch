@@ -84,8 +84,16 @@ describe('React / Browser SDK Interception', () => {
     });
 
     // 1. User clicks "Place Order"
+    const exportedSpans: Span[] = [];
+    const origEnqueue = (sdk as any).exporter.enqueue.bind((sdk as any).exporter);
+    (sdk as any).exporter.enqueue = (s: Span) => {
+      exportedSpans.push(s);
+      origEnqueue(s);
+    };
+
     const interaction = sdk.startUserInteraction('Place Order Button');
     const interactionTraceId = interaction.traceId;
+    const interactionSpanId = interaction.spanId;
 
     // 2. Browser fires an API call during this interaction
     await (globalThis as any).window.fetch(`http://localhost:${targetPort}/api/checkout`, {
@@ -93,8 +101,11 @@ describe('React / Browser SDK Interception', () => {
       body: JSON.stringify({ item: 'laptop' })
     });
 
-    // Verify the API call adopted the user interaction's trace ID
+    // Verify the API call adopted the user interaction's trace ID and parent span ID
     assert.strictEqual(lastReceivedHeaders['x-tracing-id'], interactionTraceId);
+    const clientSpan = exportedSpans.find((s) => s.span_kind === 'CLIENT');
+    assert.ok(clientSpan);
+    assert.strictEqual(clientSpan.parent_span_id, interactionSpanId);
 
     // 3. User interaction completes
     interaction.end();
