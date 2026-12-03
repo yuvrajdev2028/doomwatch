@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   mongodb:
     image: mongo:7.0
@@ -29,6 +27,57 @@ services:
       DOOMWATCH_TTL_DAYS: 0 # 0 = disabled (default), set to N (e.g. 7, 14, 30) for automatic trace retention
     depends_on:
       - mongodb
+
+  service-b:
+    build:
+      context: .
+      dockerfile: examples/Dockerfile
+    container_name: doomwatch-service-b
+    restart: unless-stopped
+    command: ["node", "examples/service-b/dist/index.js"]
+    ports:
+      - "3002:3002"
+    environment:
+      PORT: 3002
+      DOOMWATCH_COLLECTOR_URL: http://collector:4000
+    depends_on:
+      - collector
+
+  service-a:
+    build:
+      context: .
+      dockerfile: examples/Dockerfile
+    container_name: doomwatch-service-a
+    restart: unless-stopped
+    command: ["node", "examples/service-a/dist/index.js"]
+    ports:
+      - "3001:3001"
+    environment:
+      PORT: 3001
+      DOOMWATCH_COLLECTOR_URL: http://collector:4000
+      SERVICE_B_URL: http://service-b:3002
+    depends_on:
+      - collector
+      - service-b
+
+  sample-react-app:
+    build:
+      context: .
+      dockerfile: examples/Dockerfile
+    container_name: doomwatch-sample-react-app
+    restart: unless-stopped
+    command: ["node", "examples/sample-react-app/dist/server.js"]
+    ports:
+      - "5173:5173"
+    environment:
+      PORT: 5173
+      # Browser-reachable URLs used by the client-side React storefront
+      DOOMWATCH_COLLECTOR_URL: http://localhost:4000
+      SERVICE_A_URL: http://localhost:3001
+      DOOMWATCH_DASHBOARD_URL: http://localhost:4000
+    depends_on:
+      - collector
+      - service-a
 
 volumes:
   mongodb_data:

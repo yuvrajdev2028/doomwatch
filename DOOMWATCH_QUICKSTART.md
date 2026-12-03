@@ -8,13 +8,18 @@ This guide provides step-by-step instructions to run, test, and inspect **Doomwa
 
 | Component | Package / Path | Description | Default Port |
 | :--- | :--- | :--- | :--- |
-| **Collector API** | [`packages/collector`](file:///home/yuvraj-pratap-singh/doomwatch/packages/collector) | Ingestion server & trace storage engine | `4000` |
-| **Web Dashboard** | [`packages/dashboard`](file:///home/yuvraj-pratap-singh/doomwatch/packages/dashboard) | Trace visualizer, flame graph & payload inspector | `4000` (or `5000`) |
-| **Node.js SDK** | [`packages/sdk-node`](file:///home/yuvraj-pratap-singh/doomwatch/packages/sdk-node) | Auto-instrumenting Node/Express SDK | Library |
-| **React SDK** | [`packages/sdk-react`](file:///home/yuvraj-pratap-singh/doomwatch/packages/sdk-react) | Browser fetch/XHR interceptor & provider | Library |
-| **Core Contracts** | [`packages/core`](file:///home/yuvraj-pratap-singh/doomwatch/packages/core) | W3C parser, ID generation & sanitization | Library |
-| **Service A** | [`examples/service-a`](file:///home/yuvraj-pratap-singh/doomwatch/examples/service-a) | Order Service (upstream backend) | `3001` |
-| **Service B** | [`examples/service-b`](file:///home/yuvraj-pratap-singh/doomwatch/examples/service-b) | Payment Service (downstream backend) | `3002` |
+| **Collector API** | [`packages/collector`](file:///home/yuvraj-pratap-singh/doomwatch/packages/collector) | Ingestion server, MongoDB/in-memory storage & TTL retention | `4000` |
+| **Web Dashboard** | [`packages/dashboard`](file:///home/yuvraj-pratap-singh/doomwatch/packages/dashboard) | Trace visualizer, flame graph, DB badges & payload inspector | `4000` (or `5000`) |
+| **Core Contracts** | [`packages/core`](file:///home/yuvraj-pratap-singh/doomwatch/packages/core) | W3C parser, ID generation, redaction & DB query sanitizers | Library |
+| **Node.js SDK** | [`packages/sdk-node`](file:///home/yuvraj-pratap-singh/doomwatch/packages/sdk-node) | Express/Fastify/HTTP & DB/cache auto-instrumentation (`pg`, `mysql2`, Prisma, MongoDB, Redis, Memcached) | Library |
+| **React SDK** | [`packages/sdk-react`](file:///home/yuvraj-pratap-singh/doomwatch/packages/sdk-react) | Browser fetch/XHR interceptor & `<DoomwatchProvider>` | Library |
+| **Angular SDK** | [`packages/sdk-angular`](file:///home/yuvraj-pratap-singh/doomwatch/packages/sdk-angular) | `DoomwatchHttpInterceptor`, `doomwatchInterceptor` & `DoomwatchAngularModule` | Library |
+| **Python SDK** | [`packages/sdk-python`](file:///home/yuvraj-pratap-singh/doomwatch/packages/sdk-python) | FastAPI/ASGI, Flask/WSGI, Django, HTTP & DB/cache instrumentation | Library |
+| **Java SDK & Starter** | [`packages/sdk-java`](file:///home/yuvraj-pratap-singh/doomwatch/packages/sdk-java) | `doomwatch-java` & `doomwatch-spring-boot-starter` (Servlet, Spring MVC, `RestTemplate`, `WebClient`, Apache HttpClient, JDBC/MongoDB/Redis/Memcached) | Library |
+| **Service A** | [`examples/service-a`](file:///home/yuvraj-pratap-singh/doomwatch/examples/service-a) | Order Service (upstream backend calling Service B & mock PostgreSQL) | `3001` |
+| **Service B** | [`examples/service-b`](file:///home/yuvraj-pratap-singh/doomwatch/examples/service-b) | Payment Service (downstream backend with mock Redis & PostgreSQL) | `3002` |
+| **Sample React App** | [`examples/sample-react-app`](file:///home/yuvraj-pratap-singh/doomwatch/examples/sample-react-app) | Interactive React storefront wired to `@doomwatch/react` | `5173` |
+| **E2E Suite & Demo** | [`examples/e2e-test`](file:///home/yuvraj-pratap-singh/doomwatch/examples/e2e-test) | Automated multi-service E2E verification & terminal demo | Script |
 
 ---
 
@@ -22,7 +27,9 @@ This guide provides step-by-step instructions to run, test, and inspect **Doomwa
 
 * **Node.js**: `v18.0.0` or higher (verified on Node `v24.8.0`).
 * **npm**: `v9.0.0` or higher.
-* *(Optional)* **Docker**: If you wish to run a dedicated MongoDB instance instead of the built-in in-memory storage.
+* *(Optional)* **Python 3.9+**: Needed to run `@doomwatch/python` unit tests (`unittest`).
+* *(Optional)* **Java 17+ & Maven**: Needed to run `@doomwatch/java` tests (`mvn -f reactor-pom.xml test`).
+* *(Optional)* **Docker**: Needed to run the containerized MongoDB + Collector + Demo Services stack via `docker compose`.
 
 ---
 
@@ -80,16 +87,25 @@ Trace Waterfall Hierarchy:
 
 ## 4. Method 2: Running the Full Test Suite
 
-To run all 23 unit, integration, and end-to-end tests across the entire repository:
+To build all TypeScript packages:
+
+```bash
+npm run build
+```
+
+To run all workspace unit, integration, and end-to-end test suites across Node.js/TypeScript, Python, and Java:
 
 ```bash
 npm test
 ```
 
-To build all TypeScript packages:
+You can also run an individual SDK suite directly:
 
 ```bash
-npm run build
+npm test --workspace=@doomwatch/node
+npm test --workspace=@doomwatch/angular
+npm test --workspace=@doomwatch/python
+npm test --workspace=@doomwatch/java
 ```
 
 ---
@@ -116,6 +132,12 @@ npm run start --workspace=example-service-b
 npm run start --workspace=example-service-a
 ```
 * Service A will start on **`http://localhost:3001`**.
+
+### Terminal 4: Start Sample React Storefront (Optional Browser Demo)
+```bash
+npm run start --workspace=example-sample-react-app
+```
+* The interactive storefront will start on **`http://localhost:5173`**, wired to `@doomwatch/react` and sending orders to Service A (`http://localhost:3001`).
 
 ---
 
@@ -186,6 +208,12 @@ curl "http://localhost:4000/v1/traces?service=order-service"
 Filter for errors only:
 ```bash
 curl "http://localhost:4000/v1/traces?has_error=true"
+```
+
+Filter by database/cache system or slow DB queries:
+```bash
+curl "http://localhost:4000/v1/traces?db_system=postgresql"
+curl "http://localhost:4000/v1/traces?min_db_duration_ms=5"
 ```
 
 ---
@@ -264,41 +292,51 @@ Then navigate to: **`http://localhost:5000/`**
 
 ---
 
-## 8. Using Real MongoDB (Optional)
+## 8. Running with Docker Compose & Real MongoDB (Optional)
 
-If you have Docker installed and want to test persistence with a real MongoDB database:
+### Full Containerized Demo Stack
+[`docker-compose.yml`](file:///home/yuvraj-pratap-singh/doomwatch/docker-compose.yml) defines **MongoDB**, **Collector** (`4000`), **Service B** (`3002`), **Service A** (`3001`), and **Sample React App** (`5173`):
+
+```bash
+docker compose up --build
+```
+
+Then open **`http://localhost:5173/`** to place orders from the React storefront and inspect the resulting traces at **`http://localhost:4000/`**.
+
+### MongoDB Only (Local Node Processes)
+If you want to run the Collector and services locally with a real MongoDB database:
 
 1. **Start MongoDB via Docker Compose**:
    ```bash
    docker compose up -d mongodb
    ```
-2. **Start Collector with MongoDB Connection**:
+2. **Start Collector with MongoDB Connection** (optionally set `DOOMWATCH_TTL_DAYS` for N-day span retention):
    ```bash
-   MONGODB_URI=mongodb://localhost:27017/doomwatch npm run start --workspace=@doomwatch/collector
+   MONGODB_URI=mongodb://localhost:27017/doomwatch DOOMWATCH_TTL_DAYS=7 npm run start --workspace=@doomwatch/collector
    ```
-   * The Collector will automatically connect, create optimized indexes on `{ trace_id: 1 }` and `{ service_name: 1 }`, and persist all spans directly into the `spans` collection.
+   * The Collector will automatically connect, create optimized indexes (`{ trace_id: 1 }`, `{ service_name: 1 }`, `{ "db.system": 1, ... }`, and optional TTL index on `start_time_date`), and persist all spans directly into the `spans` collection.
 
 ---
 
-## 9. Summary of How Zero-Touch Tracing Works
+## 9. Summary of How Zero-Touch Tracing Works across SDKs
 
-1. **Node.js Services**:
+1. **Node.js Services (`@doomwatch/node`)**:
    ```javascript
    import Doomwatch from '@doomwatch/node';
-   
-   // 1. Initialize once
+
+   // 1. Initialize once (DB & cache instrumentation is enabled by default; set instrumentDatabase: false or DOOMWATCH_INSTRUMENT_DATABASE=false to disable)
    Doomwatch.init({ serviceName: 'my-service', collectorUrl: 'http://localhost:4000' });
-   
-   // 2. Attach middleware
+
+   // 2. Attach Express middleware (or Doomwatch.fastifyPlugin() for Fastify)
    app.use(Doomwatch.middleware());
-   
-   // Existing code remains untouched! All outbound fetch/axios calls automatically inherit context.
+
+   // Existing code remains untouched! Outbound fetch/http calls and supported DB/cache drivers automatically inherit context.
    ```
 
-2. **React Applications**:
+2. **React Applications (`@doomwatch/react`)**:
    ```tsx
    import { DoomwatchProvider } from '@doomwatch/react';
-   
+
    export function App() {
      return (
        <DoomwatchProvider serviceName="web-frontend" collectorUrl="http://localhost:4000">
@@ -306,4 +344,37 @@ If you have Docker installed and want to test persistence with a real MongoDB da
        </DoomwatchProvider>
      );
    }
+   ```
+
+3. **Angular Applications (`@doomwatch/angular`)**:
+   ```typescript
+   import { provideHttpClient, withInterceptors } from '@angular/common/http';
+   import { doomwatchInterceptor, provideDoomwatch } from '@doomwatch/angular';
+
+   export const appConfig = {
+     providers: [
+       provideHttpClient(withInterceptors([doomwatchInterceptor])),
+       ...provideDoomwatch({ serviceName: 'web-angular', collectorUrl: 'http://localhost:4000' })
+     ]
+   };
+   ```
+
+4. **Python Services (`doomwatch`)**:
+   ```python
+   from fastapi import FastAPI
+   from doomwatch import Doomwatch, DoomwatchASGIMiddleware
+
+   Doomwatch.init(service_name="order-service", collector_url="http://localhost:4000")
+   app = FastAPI()
+   app.add_middleware(DoomwatchASGIMiddleware, service_name="order-service", exporter=Doomwatch.get_instance().exporter)
+   ```
+
+5. **Java / Spring Boot Services (`doomwatch-spring-boot-starter`)**:
+   ```yaml
+   # application.yml (zero Java code required)
+   spring:
+     application:
+       name: order-service
+   doomwatch:
+     collector-url: http://localhost:4000
    ```

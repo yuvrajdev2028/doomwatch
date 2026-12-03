@@ -11,20 +11,25 @@ To manage multiple SDKs, the ingestion server, and the dashboard cleanly without
 ```text
 doomwatch/
 ├── packages/
-│   ├── core/                  # Shared data models, types, W3C parser/serializer
-│   ├── collector/             # Ingestion API (receives spans, buffers, persists to MongoDB)
-│   ├── sdk-node/              # @doomwatch/node (OTel context, Express/Fastify/HTTP interceptors)
+│   ├── core/                  # Shared data models, types, W3C parser/serializer, DB sanitizers
+│   ├── collector/             # Ingestion API (receives spans, buffers, persists to MongoDB/in-memory)
+│   ├── sdk-node/              # @doomwatch/node (OTel context, Express/Fastify/HTTP + DB/cache auto-instrumentation)
 │   ├── sdk-react/             # @doomwatch/react (fetch/XHR interceptor & session tracer)
-│   └── dashboard/             # Web UI (trace waterfall, latency graph, payload inspector)
+│   ├── sdk-angular/           # @doomwatch/angular (HttpInterceptor, functional interceptor, NgModule/providers)
+│   ├── sdk-python/            # doomwatch-python (ASGI/WSGI/Django middlewares, HTTP & DB/cache instrumentation)
+│   ├── sdk-java/              # doomwatch-java + doomwatch-spring-boot-starter (Servlet/Spring/HTTP/DB instrumentation)
+│   └── dashboard/             # Web UI (trace waterfall, DB badges, latency filters, payload inspector)
 ├── examples/
-│   ├── service-a/             # Sample Node.js Express service (calls Service B)
-│   ├── service-b/             # Sample Node.js service (returns processed response)
-│   └── sample-react-app/      # Sample React frontend calling Service A
+│   ├── service-a/             # Sample Node.js Express service (calls Service B & mock PostgreSQL)
+│   ├── service-b/             # Sample Node.js service (mock Redis cache & PostgreSQL)
+│   ├── sample-react-app/      # Standalone interactive React storefront wired to @doomwatch/react
+│   └── e2e-test/              # Automated multi-service E2E demo and test suite
+├── docs/                      # Architecture specs, DB instrumentation plan, v2 roadmap & deferred scope
 ├── docker-compose.yml         # Local MongoDB + Collector + Demo Services
-├── package.json               # Root workspace configuration (pnpm or npm workspaces)
-├── doomwatch_ideation.txt     # Original concept & requirements
+├── package.json               # Root workspace configuration (npm workspaces)
 ├── doomwatch_architecture.md  # Architectural specification & DAG models
-└── doomwatch_plan.md          # This implementation plan
+├── doomwatch_plan.md          # This implementation plan
+└── DOOMWATCH_QUICKSTART.md    # Quickstart & testing guide
 ```
 
 ---
@@ -48,7 +53,7 @@ flowchart TD
 
 ## 3. Detailed Milestone Breakdown
 
-### Milestone 1: Workspace Setup & Shared Data Contracts (`packages/core`)
+### Milestone 1: Workspace Setup & Shared Data Contracts (`packages/core`) - **COMPLETED ✓**
 * **Goal**: Establish the repository foundation and shared contracts so all SDKs and services speak the exact same language.
 * **Deliverables**:
   1. Monorepo configuration (`package.json` with npm/pnpm workspaces, TypeScript, ESLint).
@@ -61,7 +66,7 @@ flowchart TD
 
 ---
 
-### Milestone 2: Doomwatch Ingestion Collector (`packages/collector`)
+### Milestone 2: Doomwatch Ingestion Collector (`packages/collector`) - **COMPLETED ✓**
 * **Goal**: High-throughput, non-blocking ingestion service that validates spans and writes them in batches to MongoDB.
 * **Key Components**:
   1. **Endpoints**:
@@ -78,7 +83,7 @@ flowchart TD
 
 ---
 
-### Milestone 3: Node.js SDK (`packages/sdk-node`)
+### Milestone 3: Node.js SDK (`packages/sdk-node`) - **COMPLETED ✓**
 * **Goal**: 2-line initialization in user services with zero modification to business logic.
 * **Key Components**:
   1. **OpenTelemetry API Integration**:
@@ -101,7 +106,7 @@ flowchart TD
 
 ---
 
-### Milestone 4: React Frontend SDK (`packages/sdk-react`)
+### Milestone 4: React Frontend SDK (`packages/sdk-react`) - **COMPLETED ✓**
 * **Goal**: Track user API requests from the browser and attach initial `traceparent` headers to backend calls.
 * **Key Components**:
   1. **Window `fetch` & `XMLHttpRequest` Patch**:
@@ -114,7 +119,7 @@ flowchart TD
 
 ---
 
-### Milestone 5: Local E2E Verification & Testing (`examples/`)
+### Milestone 5: Local E2E Verification & Testing (`examples/`) - **COMPLETED ✓**
 * **Goal**: Prove end-to-end trace correlation across multiple services without manual parameter passing.
 * **Setup**:
   * Run local MongoDB via `docker-compose.yml`.
@@ -144,22 +149,27 @@ flowchart TD
 
 ---
 
-### Milestone 7: Long-Term Multi-Runtime Expansion
-* **Python SDK (`doomwatch-python`)**:
-  * FastAPI middleware + Flask extension using `contextvars` and `opentelemetry-api`.
-  * Auto-instrumentation for `requests` and `httpx`.
-* **Java Spring Boot Starter (`doomwatch-spring-boot-starter`)**:
-  * Servlet Filter + `RestTemplate`/`WebClient` interceptor using `ThreadLocal`/Micrometer.
-* **Angular SDK (`@doomwatch/angular`)**:
-  * Angular `HttpInterceptor` module.
-* **Queue Tracing**:
-  * Helper wrappers for Kafka (`KafkaJS`, `confluent-kafka`), RabbitMQ (`amqplib`), and BullMQ to inject/extract trace context across async boundaries.
+### Milestone 7: Multi-Runtime Expansion & v2 Continuation
+* **Python SDK (`packages/sdk-python`) — COMPLETED ✓**:
+  * FastAPI/ASGI middleware, Flask/WSGI extension, and sync/async Django middleware using `contextvars`.
+  * Auto-instrumentation for `urllib.request`, `requests`, `httpx` (sync & async), and `aiohttp`.
+  * Config-driven database & cache auto-instrumentation for PyMongo, SQLAlchemy, Psycopg, PyMySQL, Redis, and Memcached.
+* **Java SDK & Spring Boot Starter (`packages/sdk-java`) — COMPLETED ✓**:
+  * `doomwatch-java` with `DoomwatchServletFilter`, `DoomwatchHandlerInterceptor`, `DoomwatchRestTemplateInterceptor`, `DoomwatchWebClientFilter`, `DoomwatchApacheHttpClientInterceptor`, and `DoomwatchHttpClientHelper` backed by `ThreadLocal`.
+  * `doomwatch-spring-boot-starter` for zero-code Spring Boot 3 auto-configuration and JDBC/MongoDB/Redis/Memcached helpers.
+* **Angular SDK (`packages/sdk-angular`) — COMPLETED ✓**:
+  * `DoomwatchHttpInterceptor`, functional `doomwatchInterceptor`, `DoomwatchAngularModule`, and `provideDoomwatch(...)` standalone providers.
+* **Database & Cache Auto-Instrumentation + MongoDB TTL Retention — COMPLETED ✓**:
+  * Config-driven DB/cache tracing (`pg`, `mysql2`, Prisma, MongoDB/Mongoose, `ioredis`/`redis`, Memcached) across Node, Python, and Java SDKs, collector filters (`db_system`, `min_db_duration_ms`), dashboard badges, and configurable `DOOMWATCH_TTL_DAYS` retention.
+* **Queue Tracing — DEFERRED TO v2**:
+  * Helper wrappers and span links for Kafka, RabbitMQ, AWS SQS/SNS, Redis Streams, BullMQ, and Celery (see [docs/deferred-v2-features.md](docs/deferred-v2-features.md)).
 
 ---
 
-## 4. Immediate Next Step
+## 4. Next Steps (v2 Roadmap)
 
-To begin implementation cleanly, our immediate first step will be:
-1. **Initialize the Monorepo Structure & Configs** (create `package.json`, TypeScript configs, and workspace directories).
-2. **Implement `packages/core`** (define the data schema and W3C traceparent utilities).
-3. **Implement `packages/collector`** (the ingestion server with MongoDB connection and batch storage).
+With **Doomwatch v1** completed across all core, collector, dashboard, and polyglot SDK milestones, upcoming work moves to the v2 roadmap documented in [docs/enhancements-v2.md](docs/enhancements-v2.md) and [docs/deferred-v2-features.md](docs/deferred-v2-features.md):
+1. **Async Messaging & Queue Instrumentation** (Kafka, RabbitMQ, SQS/SNS, BullMQ, Celery, Span Links).
+2. **Go SDK (`doomwatch-go`)** (`net/http`, `gin`, `fiber`, `echo`).
+3. **Collector Sampling, Rate Limiting & Dual-Key Ingestion Auth**.
+4. **High-Scale Storage & Dashboard Enhancements** (time-partitioned collections, ClickHouse/Elasticsearch drivers, SSE/WebSocket live tail, service topology graph, $p50$/$p90$/$p95$/$p99$ latency analytics).
